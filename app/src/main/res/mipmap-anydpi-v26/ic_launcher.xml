@@ -1,0 +1,5 @@
+<!-- Creado: 2026-12-19 00:27 -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/p3_royal" />
+    <foreground android:drawable="@drawable/p3_launcher_fg" />
+</adaptive-icon>

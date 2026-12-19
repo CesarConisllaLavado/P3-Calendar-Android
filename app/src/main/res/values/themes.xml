@@ -1,0 +1,8 @@
+<!-- Creado: 2026-12-19 00:27 -->
+<resources>
+    <style name="Theme.P3Calendar" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowBackground">@color/p3_bg_dark</item>
+    </style>
+</resources>
