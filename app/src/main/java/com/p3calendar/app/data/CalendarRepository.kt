@@ -1,0 +1,570 @@
+// Creado: 2026-12-19 00:27
+package com.p3calendar.app.data
+
+import android.content.Context
+import com.p3calendar.app.notifications.AlarmScheduler
+import com.p3calendar.app.util.DateUtils
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.LocalTime
+import java.util.UUID
+
+sealed interface ActiveSheet {
+    data class EventForm(
+        val editingEventIso: String? = null,
+        val editingEventIdx: Int? = null,
+        val editingRecurringId: String? = null,
+        val initialRecurring: Boolean = false,
+        val prefillDate: LocalDate? = null,
+        val prefillTitle: String = "",
+        val prefillSub: String = "",
+        val prefillType: String = "cyan",
+        val prefillSlots: List<RecurringTimeSlot>? = null,
+    ) : ActiveSheet
+
+    data class Manager(val focusDate: LocalDate? = null) : ActiveSheet
+    data class Detail(val entry: ResolvedAgendaEntry, val date: LocalDate) : ActiveSheet
+    data class DeleteConfirm(val target: PendingDeleteTarget) : ActiveSheet
+    data class SubjectForm(val editIndex: Int? = null) : ActiveSheet
+    data object AccountSettings : ActiveSheet
+    data object ResetConfirm : ActiveSheet
+}
+
+data class P3UiState(
+    val loaded: Boolean = false,
+    val tab: NavTab = NavTab.CALENDAR,
+    val calLayer: CalendarLayer = CalendarLayer.EVENTS,
+    val calMode: CalendarViewMode = CalendarViewMode.MONTH,
+    val taskFilter: TaskFilter = TaskFilter.ALL,
+    val sched7d: Boolean = false,
+    val schedEditMode: Boolean = false,
+    val currentYear: Int = 2026,
+    val currentMonth: Int = 10,
+    val selectedDate: LocalDate = LocalDate.of(2026, 10, 27),
+    val state: CalendarStatePayload = CalendarStatePayload(
+        events = Defaults.DEFAULT_EVENTS,
+        recurring = Defaults.DEFAULT_RECURRING,
+        subjects = Defaults.DEFAULT_SUBJECTS,
+        tasks = Defaults.DEFAULT_TASKS,
+        settings = Defaults.DEFAULT_SETTINGS,
+    ),
+    val session: AuthSession? = null,
+    val syncText: String = "Modo invitado · Guardado local",
+    val syncOk: Boolean = false,
+    val activeSheet: ActiveSheet? = null,
+    val toasts: List<ToastNotice> = emptyList(),
+) {
+    val today: LocalDate
+        get() = if (state.settings.useRealToday) LocalDate.now() else LocalDate.of(2026, 10, 27)
+}
+
+class CalendarRepository(private val appContext: Context) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val localStore = LocalStore(appContext)
+    private val api = ApiClient()
+    private var pushJob: Job? = null
+    private val firedToastKeys = mutableSetOf<String>()
+
+    private val _ui = MutableStateFlow(P3UiState())
+    val ui: StateFlow<P3UiState> = _ui.asStateFlow()
+
+    init {
+        scope.launch {
+            val savedState = localStore.loadState()
+            val savedSession = localStore.loadSession()
+            val initialPayload = savedState ?: CalendarStatePayload(
+                events = Defaults.DEFAULT_EVENTS,
+                recurring = Defaults.DEFAULT_RECURRING,
+                subjects = Defaults.DEFAULT_SUBJECTS,
+                tasks = Defaults.DEFAULT_TASKS,
+                settings = Defaults.DEFAULT_SETTINGS,
+            )
+            val today = if (initialPayload.settings.useRealToday) LocalDate.now() else LocalDate.of(2026, 10, 27)
+            _ui.update {
+                it.copy(
+                    loaded = true,
+                    state = initialPayload,
+                    session = savedSession,
+                    currentYear = today.year,
+                    currentMonth = today.monthValue,
+                    selectedDate = today,
+                    syncText = if (savedSession != null) "Conectando..." else "Modo invitado · Guardado local",
+                )
+            }
+            AlarmScheduler.rescheduleAll(appContext, initialPayload)
+            if (savedSession != null) {
+                syncPull()
+            }
+        }
+        startForegroundReminderLoop()
+    }
+
+    private fun startForegroundReminderLoop() {
+        scope.launch {
+            while (true) {
+                delay(20_000L)
+                checkForegroundReminders()
+            }
+        }
+    }
+
+    private fun checkForegroundReminders() {
+        val snap = _ui.value
+        val today = snap.today
+        val now = LocalTime.now()
+        val nowMin = now.hour * 60 + now.minute
+        val iso = with(DateUtils) { today.toIsoKey() }
+        val wd = DateUtils.weekdayIndex(today)
+
+        snap.state.events[iso]?.agenda?.forEachIndexed { idx, item ->
+            val diff = DateUtils.parseMinutes(item.time) - nowMin
+            if (diff == 60) {
+                val key = "ev|$iso|$idx|${item.time}|60"
+                if (firedToastKeys.add(key)) {
+                    pushToast(ToastNotice(key, item.title, "${item.time} · ${item.sub}", "En 1 h", "cyan"))
+                }
+            }
+        }
+
+        snap.state.recurring
+            .filter { DateUtils.isRecurringActiveOnDate(it, today, snap.state.settings) }
+            .forEach { rec ->
+                val isVirtual = rec.modality == "virtual"
+                val thresholds = if (isVirtual) listOf(60, 10, 0) else listOf(60, 30)
+                rec.effectiveSlots().filter { it.weekday == wd }.forEach { slot ->
+                    val diff = DateUtils.parseMinutes(slot.time) - nowMin
+                    if (diff in thresholds) {
+                        val key = "rec|${rec.id}|$iso|${slot.time}|$diff"
+                        if (firedToastKeys.add(key)) {
+                            val label = when (diff) {
+                                0 -> "Ahora"
+                                60 -> "En 1 h"
+                                else -> "En $diff min"
+                            }
+                            val accent = when {
+                                diff <= 0 -> "magenta"
+                                diff <= 10 -> "crimson"
+                                diff <= 30 -> "amber"
+                                else -> "cyan"
+                            }
+                            val range = if (!slot.endTime.isNullOrBlank()) "${slot.time}–${slot.endTime}" else slot.time
+                            pushToast(ToastNotice(key, rec.title, "$range · ${rec.sub}", label, accent))
+                        }
+                    }
+                }
+            }
+    }
+
+    fun pushToast(notice: ToastNotice) {
+        _ui.update { it.copy(toasts = (listOf(notice) + it.toasts.filterNot { t -> t.id == notice.id }).take(3)) }
+        scope.launch {
+            delay(10_000L)
+            dismissToast(notice.id)
+        }
+    }
+
+    fun dismissToast(id: String) {
+        _ui.update { it.copy(toasts = it.toasts.filterNot { t -> t.id == id }) }
+    }
+
+    private fun persistAndSync(transform: (CalendarStatePayload) -> CalendarStatePayload) {
+        val next = transform(_ui.value.state)
+        _ui.update { it.copy(state = next) }
+        scope.launch {
+            localStore.saveState(next)
+            AlarmScheduler.rescheduleAll(appContext, next)
+        }
+        val session = _ui.value.session ?: return
+        pushJob?.cancel()
+        pushJob = scope.launch {
+            delay(320L)
+            val code = api.pushState(session.token, next)
+            when (code) {
+                200 -> _ui.update { it.copy(syncText = "Sincronizado en la nube", syncOk = true) }
+                401 -> {
+                    localStore.saveSession(null)
+                    _ui.update { it.copy(session = null, syncText = "Sesión expirada · Inicia sesión", syncOk = false) }
+                }
+                else -> _ui.update { it.copy(syncText = "Sin conexión · Guardado local", syncOk = false) }
+            }
+        }
+    }
+
+    fun googleAuthUrl(): String = api.googleAuthUrl()
+
+    fun requestMagicLink(email: String, onResult: (AuthResponse) -> Unit) {
+        scope.launch { onResult(api.requestMagicLink(email.trim())) }
+    }
+
+    fun handleAuthDeepLink(uriString: String) {
+        val uri = runCatching { android.net.Uri.parse(uriString) }.getOrNull() ?: return
+        if (uri.scheme != "p3calendar" || uri.host != "auth") return
+        val path = uri.path.orEmpty()
+        if (path.isNotEmpty() && path != "/callback") return
+
+        val magicToken = uri.getQueryParameter("magic_token")
+        val fragment = uri.fragment.orEmpty()
+        val authError = Regex("auth_error=([^&]+)").find(fragment)?.groupValues?.getOrNull(1)
+            ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrNull() }
+        if (!authError.isNullOrBlank()) {
+            pushToast(ToastNotice("auth-err", "No se pudo iniciar sesión", authError, "Aviso", "crimson"))
+            return
+        }
+        val authToken = Regex("auth_token=([^&]+)").find(fragment)?.groupValues?.getOrNull(1)
+            ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrNull() }
+
+        scope.launch {
+            val res = when {
+                !magicToken.isNullOrBlank() -> api.verifyMagicLink(magicToken)
+                !authToken.isNullOrBlank() -> {
+                    val me = api.fetchMe(authToken)
+                    if (me.ok && me.user != null) AuthResponse(ok = true, token = authToken, user = me.user) else me
+                }
+                else -> return@launch
+            }
+            val token = res.token
+            val user = res.user
+            if (res.ok && !token.isNullOrBlank() && user != null) {
+                val session = AuthSession(token, user)
+                localStore.saveSession(session)
+                _ui.update { it.copy(session = session, syncText = "Sincronizando...", activeSheet = null) }
+                syncPull()
+            } else {
+                pushToast(ToastNotice("auth-err", "No se pudo iniciar sesión", res.error ?: "Intenta nuevamente", "Aviso", "crimson"))
+            }
+        }
+    }
+
+    fun syncPull() {
+        val session = _ui.value.session ?: return
+        scope.launch {
+            val (code, remote) = api.pullState(session.token)
+            if (code == 401) {
+                localStore.saveSession(null)
+                _ui.update { it.copy(session = null, syncText = "Sesión expirada · Inicia sesión", syncOk = false) }
+                return@launch
+            }
+            if (remote == null || !remote.initialized) {
+                if (code == 200) {
+                    _ui.update { it.copy(syncText = "Conectado · Cuenta lista", syncOk = true) }
+                } else {
+                    _ui.update { it.copy(syncText = "Sin conexión · Guardado local", syncOk = false) }
+                }
+                return@launch
+            }
+            val merged = _ui.value.state.copy(
+                events = remote.events ?: _ui.value.state.events,
+                recurring = remote.recurring ?: _ui.value.state.recurring,
+                subjects = remote.subjects ?: _ui.value.state.subjects,
+                tasks = remote.tasks ?: _ui.value.state.tasks,
+                settings = remote.settings ?: _ui.value.state.settings,
+            )
+            localStore.saveState(merged)
+            AlarmScheduler.rescheduleAll(appContext, merged)
+            _ui.update { it.copy(state = merged, syncText = "Sincronizado en la nube", syncOk = true) }
+        }
+    }
+
+    fun logout() {
+        scope.launch {
+            localStore.saveSession(null)
+            _ui.update { it.copy(session = null, syncText = "Modo invitado · Guardado local", syncOk = false, activeSheet = null) }
+        }
+    }
+
+    // Navigation & View state
+    fun switchTab(tab: NavTab) = _ui.update { it.copy(tab = tab) }
+    fun setCalLayer(layer: CalendarLayer) = _ui.update { it.copy(calLayer = layer) }
+    fun setCalMode(mode: CalendarViewMode) = _ui.update { it.copy(calMode = mode) }
+    fun setTaskFilter(filter: TaskFilter) = _ui.update { it.copy(taskFilter = filter) }
+    fun setSched7d(enabled: Boolean) = _ui.update { it.copy(sched7d = enabled) }
+    fun toggleSchedEditMode() = _ui.update { it.copy(schedEditMode = !it.schedEditMode) }
+    fun openSheet(sheet: ActiveSheet) = _ui.update { it.copy(activeSheet = sheet) }
+    fun closeSheet() = _ui.update { it.copy(activeSheet = null) }
+
+    fun selectDate(date: LocalDate) = _ui.update {
+        it.copy(currentYear = date.year, currentMonth = date.monthValue, selectedDate = date)
+    }
+
+    fun goToday() = selectDate(_ui.value.today)
+
+    fun shiftMonth(delta: Int) = _ui.update {
+        val next = LocalDate.of(it.currentYear, it.currentMonth, 1).plusMonths(delta.toLong())
+        val clampedDay = it.selectedDate.dayOfMonth.coerceAtMost(next.lengthOfMonth())
+        it.copy(currentYear = next.year, currentMonth = next.monthValue, selectedDate = next.withDayOfMonth(clampedDay))
+    }
+
+    fun shiftWeek(delta: Int) = selectDate(_ui.value.selectedDate.plusDays(delta * 7L))
+
+    fun jumpToDate(date: LocalDate) = _ui.update {
+        it.copy(tab = NavTab.CALENDAR, calMode = CalendarViewMode.MONTH, currentYear = date.year, currentMonth = date.monthValue, selectedDate = date)
+    }
+
+    fun resolveEntriesForDate(date: LocalDate, layer: CalendarLayer): List<ResolvedAgendaEntry> {
+        val st = _ui.value.state
+        val iso = with(DateUtils) { date.toIsoKey() }
+        val wd = DateUtils.weekdayIndex(date)
+        val out = mutableListOf<ResolvedAgendaEntry>()
+
+        if (layer != CalendarLayer.RECURRING) {
+            val ev = st.events[iso]
+            ev?.agenda?.forEachIndexed { idx, item ->
+                out.add(
+                    ResolvedAgendaEntry(
+                        time = item.time,
+                        title = item.title.ifBlank { ev.chip },
+                        sub = item.sub,
+                        type = ev.type,
+                        isRecurring = false,
+                        eventIso = iso,
+                        eventIdx = idx,
+                    )
+                )
+            }
+        }
+
+        if (layer != CalendarLayer.EVENTS) {
+            st.recurring
+                .filter { DateUtils.isRecurringActiveOnDate(it, date, st.settings) }
+                .forEach { rec ->
+                    rec.effectiveSlots().filter { it.weekday == wd }.forEach { slot ->
+                        out.add(
+                            ResolvedAgendaEntry(
+                                time = slot.time,
+                                endTime = slot.endTime,
+                                title = rec.title,
+                                sub = rec.sub,
+                                type = rec.type,
+                                isRecurring = true,
+                                recurringId = rec.id,
+                                modality = rec.modality,
+                                durationMode = rec.durationMode,
+                                startDate = rec.startDate,
+                                endDate = rec.endDate,
+                            )
+                        )
+                    }
+                }
+        }
+
+        return out.sortedBy { it.time }
+    }
+
+    // CRUD: Puntual Events
+    fun savePunctualEvent(
+        title: String,
+        dateIso: String,
+        time: String,
+        sub: String,
+        type: String,
+        milestone: Boolean,
+        editIso: String?,
+        editIdx: Int?,
+    ) {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return
+        val cleanSub = sub.trim().ifBlank { "Evento académico" }
+        val targetDate = DateUtils.parseIsoDate(dateIso, _ui.value.selectedDate)
+
+        persistAndSync { st ->
+            val next = st.events.toMutableMap()
+            if (editIso != null && editIdx != null) {
+                val old = next[editIso]
+                if (old != null && editIdx in old.agenda.indices) {
+                    val trimmed = old.agenda.toMutableList().apply { removeAt(editIdx) }
+                    if (trimmed.isEmpty()) next.remove(editIso)
+                    else next[editIso] = old.copy(chip = trimmed.first().title, agenda = trimmed)
+                }
+            }
+            val existing = next[dateIso]
+            val mergedAgenda = ((existing?.agenda ?: emptyList()) + AgendaItem(time, cleanTitle, cleanSub))
+                .sortedBy { it.time }
+            next[dateIso] = CalendarEvent(
+                chip = mergedAgenda.first().title,
+                type = type,
+                milestone = milestone,
+                meta = "${DateUtils.formatShortDate(targetDate)} · $cleanSub",
+                agenda = mergedAgenda,
+            )
+            st.copy(events = next)
+        }
+        selectDate(targetDate)
+        closeSheet()
+    }
+
+    fun requestDeleteEvent(iso: String, idx: Int) {
+        val ev = _ui.value.state.events[iso] ?: return
+        val item = ev.agenda.getOrNull(idx) ?: return
+        val d = DateUtils.parseIsoDate(iso)
+        openSheet(
+            ActiveSheet.DeleteConfirm(
+                PendingDeleteTarget(iso, idx, item.title.ifBlank { ev.chip }, item.time, DateUtils.formatShortDate(d))
+            )
+        )
+    }
+
+    fun confirmDeleteEvent(target: PendingDeleteTarget) {
+        persistAndSync { st ->
+            val next = st.events.toMutableMap()
+            val ev = next[target.iso] ?: return@persistAndSync st
+            if (target.idx !in ev.agenda.indices) return@persistAndSync st
+            val trimmed = ev.agenda.toMutableList().apply { removeAt(target.idx) }
+            if (trimmed.isEmpty()) next.remove(target.iso)
+            else next[target.iso] = ev.copy(chip = trimmed.first().title, agenda = trimmed)
+            st.copy(events = next)
+        }
+        closeSheet()
+    }
+
+    // CRUD: Recurring Schedule
+    fun saveRecurring(
+        editId: String?,
+        title: String,
+        category: String,
+        modality: String,
+        slots: List<RecurringTimeSlot>,
+        sub: String,
+        type: String,
+        durationMode: String,
+        startDate: String?,
+        endDate: String?,
+    ) {
+        val cleanTitle = title.trim()
+        val cleanSlots = slots
+            .filter { it.weekday in 0..6 && it.time.isNotBlank() }
+            .sortedWith(compareBy({ it.weekday }, { it.time }))
+        if (cleanTitle.isEmpty() || cleanSlots.isEmpty()) return
+
+        val cleanSub = sub.trim().ifBlank {
+            when {
+                modality == "virtual" -> "Curso virtual"
+                category == "trabajo" -> "Jornada laboral"
+                else -> "Presencial"
+            }
+        }
+        val item = RecurringActivity(
+            id = editId ?: "rec-${UUID.randomUUID().toString().take(8)}",
+            title = cleanTitle,
+            category = category,
+            modality = modality,
+            weekdays = cleanSlots.map { it.weekday }.distinct().sorted(),
+            time = cleanSlots.first().time,
+            endTime = cleanSlots.first().endTime,
+            slots = cleanSlots,
+            sub = cleanSub,
+            type = type,
+            enabled = true,
+            durationMode = durationMode,
+            startDate = if (durationMode == "range") startDate?.takeIf { it.isNotBlank() } else null,
+            endDate = if (durationMode == "range") endDate?.takeIf { it.isNotBlank() } else null,
+        )
+
+        persistAndSync { st ->
+            val next = if (editId != null) {
+                st.recurring.map { if (it.id == editId) item else it }
+            } else {
+                st.recurring + item
+            }
+            st.copy(recurring = next)
+        }
+        closeSheet()
+    }
+
+    fun deleteRecurring(id: String) {
+        persistAndSync { st -> st.copy(recurring = st.recurring.filterNot { it.id == id }) }
+    }
+
+    // CRUD: Subjects
+    fun saveSubject(editIdx: Int?, code: String, name: String, prof: String, type: String, schedule: String) {
+        val cleanCode = code.trim().uppercase()
+        val cleanName = name.trim()
+        if (cleanCode.isEmpty() || cleanName.isEmpty()) return
+        val slots = schedule.split(",").map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("POR DEFINIR") }
+        persistAndSync { st ->
+            val next = st.subjects.toMutableList()
+            if (editIdx != null && editIdx in next.indices) {
+                next[editIdx] = next[editIdx].copy(code = cleanCode, name = cleanName, prof = prof.trim(), type = type, slots = slots)
+            } else {
+                next.add(Subject("sub-${System.currentTimeMillis()}", cleanCode, cleanName, prof.trim().ifBlank { "Por asignar" }, type, slots, "Sin evaluaciones", 28))
+            }
+            st.copy(subjects = next)
+        }
+        closeSheet()
+    }
+
+    fun deleteSubject(idx: Int) {
+        persistAndSync { st -> st.copy(subjects = st.subjects.filterIndexed { i, _ -> i != idx }) }
+    }
+
+    // CRUD: Tasks
+    fun addTask(title: String, subject: String, type: String, kind: String, due: String) {
+        if (title.isBlank()) return
+        val task = AcademicTask(
+            id = "t-${System.currentTimeMillis()}",
+            title = title.trim(),
+            subject = subject.ifBlank { "General" },
+            sub = "Tarea académica",
+            type = type,
+            kind = kind,
+            due = due.trim().ifBlank { "Próximo" },
+        )
+        persistAndSync { st -> st.copy(tasks = listOf(task) + st.tasks) }
+    }
+
+    fun toggleTask(id: String) {
+        persistAndSync { st ->
+            st.copy(tasks = st.tasks.map { if (it.id == id) it.copy(done = !it.done) else it })
+        }
+    }
+
+    fun deleteTask(id: String) {
+        persistAndSync { st -> st.copy(tasks = st.tasks.filterNot { it.id == id }) }
+    }
+
+    // Settings & Utilities
+    fun saveSettings(name: String, startIso: String, totalWeeks: Int, useRealToday: Boolean) {
+        persistAndSync { st ->
+            st.copy(
+                settings = AppSettings(
+                    semesterName = name.trim().ifBlank { "Semestre 02" },
+                    semesterStart = startIso.trim().ifBlank { "2026-09-28" },
+                    totalWeeks = totalWeeks.coerceIn(8, 26),
+                    useRealToday = useRealToday,
+                )
+            )
+        }
+        goToday()
+        closeSheet()
+    }
+
+    fun restoreDemoData() {
+        persistAndSync {
+            CalendarStatePayload(
+                events = Defaults.DEFAULT_EVENTS,
+                recurring = Defaults.DEFAULT_RECURRING,
+                subjects = Defaults.DEFAULT_SUBJECTS,
+                tasks = Defaults.DEFAULT_TASKS,
+                settings = Defaults.DEFAULT_SETTINGS,
+            )
+        }
+        goToday()
+        closeSheet()
+    }
+
+    fun resetAllData() {
+        persistAndSync {
+            CalendarStatePayload(settings = AppSettings(useRealToday = true))
+        }
+        goToday()
+        closeSheet()
+    }
+}
