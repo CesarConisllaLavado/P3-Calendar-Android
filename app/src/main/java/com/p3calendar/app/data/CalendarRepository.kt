@@ -2,6 +2,7 @@
 package com.p3calendar.app.data
 
 import android.content.Context
+import com.p3calendar.app.BuildConfig
 import com.p3calendar.app.notifications.AlarmScheduler
 import com.p3calendar.app.util.DateUtils
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +38,7 @@ sealed interface ActiveSheet {
     data class SubjectForm(val editIndex: Int? = null) : ActiveSheet
     data object AccountSettings : ActiveSheet
     data object ResetConfirm : ActiveSheet
+    data class UpdateAvailable(val update: AvailableUpdate) : ActiveSheet
 }
 
 data class P3UiState(
@@ -58,6 +60,8 @@ data class P3UiState(
     val syncOk: Boolean = false,
     val activeSheet: ActiveSheet? = null,
     val toasts: List<ToastNotice> = emptyList(),
+    val availableUpdate: AvailableUpdate? = null,
+    val checkingUpdate: Boolean = false,
 ) {
     val today: LocalDate
         get() = if (state.settings.useRealToday) LocalDate.now() else LocalDate.of(2026, 10, 27)
@@ -96,6 +100,7 @@ class CalendarRepository(private val appContext: Context) {
             if (savedSession != null) {
                 syncPull()
             }
+            checkForUpdates(manual = false)
         }
         startForegroundReminderLoop()
     }
@@ -546,6 +551,60 @@ class CalendarRepository(private val appContext: Context) {
         }
         goToday()
         closeSheet()
+    }
+
+    fun checkForUpdates(manual: Boolean = false) {
+        if (_ui.value.checkingUpdate) return
+        _ui.update { it.copy(checkingUpdate = true) }
+        scope.launch {
+            val release = api.fetchLatestRelease()
+            _ui.update { it.copy(checkingUpdate = false) }
+            if (release == null) {
+                if (manual) {
+                    pushToast(ToastNotice("upd-err", "No se pudo comprobar actualizaciones", "Revisa tu conexión e intenta de nuevo", "Aviso", "amber"))
+                }
+                return@launch
+            }
+            val remoteVersion = release.tag_name.trim().removePrefix("v").removePrefix("V")
+            val localVersion = BuildConfig.VERSION_NAME.trim().removePrefix("v").removePrefix("V")
+            if (remoteVersion.isBlank() || !isNewerVersion(remoteVersion, localVersion)) {
+                _ui.update { it.copy(availableUpdate = null) }
+                if (manual) {
+                    pushToast(ToastNotice("upd-ok", "Ya tienes la última versión", "P3 Calendar v$localVersion", "Al día", "cyan"))
+                }
+                return@launch
+            }
+            val apkAsset = release.assets.firstOrNull { it.name.equals("app-release.apk", ignoreCase = true) }
+                ?: release.assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
+            val downloadUrl = apkAsset?.browser_download_url?.takeIf { it.isNotBlank() }
+                ?: release.html_url
+            if (downloadUrl.isBlank()) return@launch
+            val info = AvailableUpdate(
+                version = remoteVersion,
+                notes = release.body.trim(),
+                downloadUrl = downloadUrl,
+                releasePageUrl = release.html_url.ifBlank { downloadUrl },
+            )
+            _ui.update {
+                val shouldOpen = manual || it.activeSheet == null
+                it.copy(
+                    availableUpdate = info,
+                    activeSheet = if (shouldOpen) ActiveSheet.UpdateAvailable(info) else it.activeSheet,
+                )
+            }
+        }
+    }
+
+    private fun isNewerVersion(remote: String, local: String): Boolean {
+        val rParts = remote.split(".").map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+        val lParts = local.split(".").map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+        val maxLen = maxOf(rParts.size, lParts.size)
+        for (i in 0 until maxLen) {
+            val r = rParts.getOrElse(i) { 0 }
+            val l = lParts.getOrElse(i) { 0 }
+            if (r != l) return r > l
+        }
+        return false
     }
 
     fun resetAllData() {

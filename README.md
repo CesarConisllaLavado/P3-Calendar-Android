@@ -19,7 +19,7 @@
 
 ## Acceso y descarga
 
-- **Aplicación Android (`.apk`):** entra a [Última versión (Releases)](https://github.com/CesarConisllaLavado/P3-Calendar-Android/releases/latest) y descarga el archivo **`app-debug.apk`** ubicado en *Assets*.
+- **Aplicación Android (`.apk`):** entra a [Última versión (Releases)](https://github.com/CesarConisllaLavado/P3-Calendar-Android/releases/latest) y descarga el archivo **`.apk`** ubicado en *Assets*.
 - **Versión web y escritorio:** [calendario-p3r.vercel.app](https://calendario-p3r.vercel.app) y [Calendario-P3R](https://github.com/CesarConisllaLavado/Calendario-P3R/releases/latest).
 
 > [!NOTE]

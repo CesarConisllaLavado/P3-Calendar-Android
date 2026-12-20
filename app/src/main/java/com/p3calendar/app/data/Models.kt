@@ -167,3 +167,24 @@ data class PendingDeleteTarget(
     val time: String,
     val dateLabel: String,
 )
+
+@Serializable
+data class GitHubReleaseAsset(
+    val name: String = "",
+    val browser_download_url: String = "",
+)
+
+@Serializable
+data class GitHubRelease(
+    val tag_name: String = "",
+    val body: String = "",
+    val html_url: String = "",
+    val assets: List<GitHubReleaseAsset> = emptyList(),
+)
+
+data class AvailableUpdate(
+    val version: String,
+    val notes: String,
+    val downloadUrl: String,
+    val releasePageUrl: String,
+)

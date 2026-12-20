@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.p3calendar.app.BuildConfig
 import com.p3calendar.app.data.ActiveSheet
 import com.p3calendar.app.data.CalendarLayer
 import com.p3calendar.app.data.CalendarRepository
@@ -105,6 +106,7 @@ fun P3SheetHost(
                 is ActiveSheet.SubjectForm -> SubjectFormSheetContent(ui, sheet, repo)
                 ActiveSheet.AccountSettings -> AccountSettingsSheetContent(ui, repo)
                 ActiveSheet.ResetConfirm -> ResetConfirmSheetContent(repo)
+                is ActiveSheet.UpdateAvailable -> UpdateSheetContent(sheet, repo)
             }
             Spacer(Modifier.height(10.dp))
         }
@@ -759,6 +761,33 @@ private fun AccountSettingsSheetContent(
         Text("Usar la fecha real de hoy", color = P3Colors.White, fontSize = 12.sp)
     }
 
+    // Version & updates
+    val pendingUpdate = ui.availableUpdate
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(P3Colors.GlassDark)
+            .clickable {
+                if (pendingUpdate != null) repo.openSheet(ActiveSheet.UpdateAvailable(pendingUpdate))
+                else repo.checkForUpdates(manual = true)
+            }
+            .padding(10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Versión v${BuildConfig.VERSION_NAME}", color = P3Colors.White, fontSize = 12.sp)
+        Text(
+            text = when {
+                ui.checkingUpdate -> "Buscando..."
+                pendingUpdate != null -> "Nueva v${pendingUpdate.version} →"
+                else -> "Buscar actualizaciones"
+            },
+            color = if (pendingUpdate != null) P3Colors.Yellow else P3Colors.Cyan,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+        )
+    }
+
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         Text("Reiniciar todo", color = P3Colors.CrimsonSoft, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { repo.openSheet(ActiveSheet.ResetConfirm) }.padding(6.dp))
     }
@@ -792,6 +821,74 @@ private fun ResetConfirmSheetContent(repo: CalendarRepository) {
                 .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
             Text("Confirmar reinicio", color = P3Colors.White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+        }
+    }
+}
+
+@Composable
+private fun UpdateSheetContent(
+    sheet: ActiveSheet.UpdateAvailable,
+    repo: CalendarRepository,
+) {
+    val context = LocalContext.current
+    val upd = sheet.update
+    SheetHeader("ACTUALIZACIÓN", P3Colors.Cyan) { repo.closeSheet() }
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .background(Color(0x28FFFFFF), SlantShape(4.dp))
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        ) {
+            Text("v${BuildConfig.VERSION_NAME}", color = P3Colors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+        Text("→", color = P3Colors.Cyan, fontWeight = FontWeight.Black)
+        Box(
+            modifier = Modifier
+                .background(P3Colors.Yellow, SlantShape(4.dp))
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        ) {
+            Text("v${upd.version}", color = P3Colors.Navy, fontSize = 11.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic)
+        }
+    }
+    if (upd.notes.isNotBlank()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(P3Colors.GlassDark)
+                .border(1.dp, P3Colors.Cyan.copy(alpha = 0.35f))
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text("NOVEDADES", color = P3Colors.Cyan, fontSize = 10.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic)
+            Text(
+                text = upd.notes.take(1200),
+                color = P3Colors.TextMuted,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+            )
+        }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Más tarde", color = P3Colors.TextMuted, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { repo.closeSheet() }.padding(10.dp))
+        Box(
+            modifier = Modifier
+                .background(P3Colors.Cyan, ChamferShape(6.dp))
+                .clickable {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.downloadUrl)))
+                    }
+                    repo.closeSheet()
+                }
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            Text("Descargar APK", color = P3Colors.Navy, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
         }
     }
 }
