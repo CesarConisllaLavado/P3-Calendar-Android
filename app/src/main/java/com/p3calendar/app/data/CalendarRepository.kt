@@ -47,14 +47,10 @@ data class P3UiState(
     val taskFilter: TaskFilter = TaskFilter.ALL,
     val sched7d: Boolean = false,
     val schedEditMode: Boolean = false,
-    val currentYear: Int = 2026,
-    val currentMonth: Int = 10,
-    val selectedDate: LocalDate = LocalDate.of(2026, 10, 27),
+    val currentYear: Int = LocalDate.now().year,
+    val currentMonth: Int = LocalDate.now().monthValue,
+    val selectedDate: LocalDate = LocalDate.now(),
     val state: CalendarStatePayload = CalendarStatePayload(
-        events = Defaults.DEFAULT_EVENTS,
-        recurring = Defaults.DEFAULT_RECURRING,
-        subjects = Defaults.DEFAULT_SUBJECTS,
-        tasks = Defaults.DEFAULT_TASKS,
         settings = Defaults.DEFAULT_SETTINGS,
     ),
     val session: AuthSession? = null,
@@ -82,10 +78,6 @@ class CalendarRepository(private val appContext: Context) {
             val savedState = localStore.loadState()
             val savedSession = localStore.loadSession()
             val initialPayload = savedState ?: CalendarStatePayload(
-                events = Defaults.DEFAULT_EVENTS,
-                recurring = Defaults.DEFAULT_RECURRING,
-                subjects = Defaults.DEFAULT_SUBJECTS,
-                tasks = Defaults.DEFAULT_TASKS,
                 settings = Defaults.DEFAULT_SETTINGS,
             )
             val today = if (initialPayload.settings.useRealToday) LocalDate.now() else LocalDate.of(2026, 10, 27)
@@ -550,20 +542,6 @@ class CalendarRepository(private val appContext: Context) {
                     totalWeeks = totalWeeks.coerceIn(8, 26),
                     useRealToday = useRealToday,
                 )
-            )
-        }
-        goToday()
-        closeSheet()
-    }
-
-    fun restoreDemoData() {
-        persistAndSync {
-            CalendarStatePayload(
-                events = Defaults.DEFAULT_EVENTS,
-                recurring = Defaults.DEFAULT_RECURRING,
-                subjects = Defaults.DEFAULT_SUBJECTS,
-                tasks = Defaults.DEFAULT_TASKS,
-                settings = Defaults.DEFAULT_SETTINGS,
             )
         }
         goToday()

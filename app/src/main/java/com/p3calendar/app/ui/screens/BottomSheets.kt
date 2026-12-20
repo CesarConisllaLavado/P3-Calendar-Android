@@ -134,14 +134,14 @@ private fun EventFormSheetContent(
                 ?: with(DateUtils) { (sheet.prefillDate ?: ui.selectedDate).toIsoKey() }
         )
     }
-    var time by remember(sheet) { mutableStateOf(editingEv?.second?.time ?: "09:00") }
+    var time by remember(sheet) { mutableStateOf(editingEv?.second?.time ?: sheet.prefillSlots?.firstOrNull()?.time ?: "09:00") }
     var type by remember(sheet) { mutableStateOf(editingRec?.type ?: editingEv?.first?.type ?: sheet.prefillType) }
     var milestone by remember(sheet) { mutableStateOf(editingEv?.first?.milestone ?: false) }
 
     var category by remember(sheet) { mutableStateOf(editingRec?.category ?: "clase") }
     var modality by remember(sheet) { mutableStateOf(editingRec?.modality ?: "presencial") }
     var durationMode by remember(sheet) { mutableStateOf(editingRec?.durationMode ?: "forever") }
-    var startDate by remember(sheet) { mutableStateOf(editingRec?.startDate ?: with(DateUtils) { ui.selectedDate.toIsoKey() }) }
+    var startDate by remember(sheet) { mutableStateOf(editingRec?.startDate ?: with(DateUtils) { (sheet.prefillDate ?: ui.selectedDate).toIsoKey() }) }
     var endDate by remember(sheet) { mutableStateOf(editingRec?.endDate.orEmpty()) }
     var slots by remember(sheet) {
         mutableStateOf(
@@ -759,8 +759,7 @@ private fun AccountSettingsSheetContent(
         Text("Usar la fecha real de hoy", color = P3Colors.White, fontSize = 12.sp)
     }
 
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("Restaurar ejemplo", color = P3Colors.TextMuted, fontSize = 11.5.sp, modifier = Modifier.clickable { repo.restoreDemoData() }.padding(6.dp))
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         Text("Reiniciar todo", color = P3Colors.CrimsonSoft, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { repo.openSheet(ActiveSheet.ResetConfirm) }.padding(6.dp))
     }
 
