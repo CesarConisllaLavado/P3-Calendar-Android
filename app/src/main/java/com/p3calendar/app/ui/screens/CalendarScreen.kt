@@ -11,6 +11,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +34,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +69,7 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
+import kotlin.math.abs
 
 @Composable
 fun CalendarScreen(
@@ -73,7 +77,10 @@ fun CalendarScreen(
     repo: CalendarRepository,
 ) {
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
+    val currentCalMode by rememberUpdatedState(ui.calMode)
+    val swipeThresholdPx = remember(density) { with(density) { 52.dp.toPx() } }
     var holdingDate by remember { mutableStateOf<LocalDate?>(null) }
     var holdProgress by remember { mutableFloatStateOf(0f) }
     var holdJob by remember { mutableStateOf<Job?>(null) }
@@ -190,6 +197,35 @@ fun CalendarScreen(
             }
         }
 
+        // Swipeable month/week header and grid
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(swipeThresholdPx) {
+                    var dragAccum = 0f
+                    var didSwitch = false
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            dragAccum = 0f
+                            didSwitch = false
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            dragAccum += dragAmount
+                            if (!didSwitch && abs(dragAccum) >= swipeThresholdPx) {
+                                holdJob?.cancel()
+                                holdingDate = null
+                                holdProgress = 0f
+                                val delta = if (dragAccum < 0f) 1 else -1
+                                if (currentCalMode == CalendarViewMode.MONTH) repo.shiftMonth(delta) else repo.shiftWeek(delta)
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                didSwitch = true
+                            }
+                        },
+                    )
+                },
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
         // Month/Week navigation bar
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -490,6 +526,7 @@ fun CalendarScreen(
                     }
                 }
             }
+        }
         }
 
         // Integrated agenda panel ("Tu agenda")
