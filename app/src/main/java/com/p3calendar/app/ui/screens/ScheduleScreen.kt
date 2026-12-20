@@ -4,6 +4,7 @@ package com.p3calendar.app.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -377,10 +379,21 @@ fun ScheduleScreen(
                                 // Activity blocks
                                 positioned.forEach { blk ->
                                     val topDp = ((blk.startMin - START_HOUR * 60) / 60f) * ROW_HEIGHT_DP.value
-                                    val hDp = max(24f, ((blk.endMin - blk.startMin) / 60f) * ROW_HEIGHT_DP.value - 2f)
+                                    val minHeight = if (!blk.entry.isRecurring) ROW_HEIGHT_DP.value - 2f else 24f
+                                    val hDp = max(minHeight, ((blk.endMin - blk.startMin) / 60f) * ROW_HEIGHT_DP.value - 2f)
+                                    val isMicro = !ui.sched7d && hDp < 34f
+                                    val isCurrentBlock = isToday && nowMin in blk.startMin until blk.endMin
                                     val bw = colWidth / blk.totalCols.toFloat()
                                     val xDp = bw * blk.colIdx
                                     val accent = P3Colors.accent(blk.entry.type)
+
+                                    fun openBlockEditor() {
+                                        if (blk.entry.isRecurring && blk.entry.recurringId != null) {
+                                            repo.openSheet(ActiveSheet.EventForm(editingRecurringId = blk.entry.recurringId, initialRecurring = true))
+                                        } else if (blk.entry.eventIso != null && blk.entry.eventIdx != null) {
+                                            repo.openSheet(ActiveSheet.EventForm(editingEventIso = blk.entry.eventIso, editingEventIdx = blk.entry.eventIdx))
+                                        }
+                                    }
 
                                     Box(
                                         modifier = Modifier
@@ -388,48 +401,37 @@ fun ScheduleScreen(
                                             .width(bw - 2.dp)
                                             .height(hDp.dp)
                                             .background(Color(0xE8040E3A))
-                                            .clickable {
-                                                if (ui.schedEditMode) {
-                                                    if (blk.entry.isRecurring && blk.entry.recurringId != null) {
-                                                        repo.openSheet(ActiveSheet.EventForm(editingRecurringId = blk.entry.recurringId, initialRecurring = true))
-                                                    } else if (blk.entry.eventIso != null && blk.entry.eventIdx != null) {
-                                                        repo.openSheet(ActiveSheet.EventForm(editingEventIso = blk.entry.eventIso, editingEventIdx = blk.entry.eventIdx))
-                                                    }
-                                                } else {
-                                                    repo.openSheet(ActiveSheet.Detail(blk.entry, d))
-                                                }
+                                            .then(
+                                                if (isCurrentBlock) Modifier.border(1.dp, P3Colors.Yellow.copy(alpha = 0.72f))
+                                                else Modifier
+                                            )
+                                            .pointerInput(blk, ui.schedEditMode, d) {
+                                                detectTapGestures(
+                                                    onTap = {
+                                                        if (ui.schedEditMode) openBlockEditor()
+                                                        else repo.openSheet(ActiveSheet.Detail(blk.entry, d))
+                                                    },
+                                                    onDoubleTap = { openBlockEditor() },
+                                                )
                                             }
                                     ) {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxHeight()
                                                 .width(3.dp)
-                                                .background(accent)
+                                                .background(if (isCurrentBlock) P3Colors.Yellow else accent)
                                         )
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(start = 5.dp, end = 3.dp, top = 2.dp, bottom = 2.dp),
-                                        ) {
-                                            if (ui.sched7d) {
+                                        if (isMicro) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(start = 6.dp, end = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
                                                 Text(
-                                                    text = blk.entry.time.take(2),
-                                                    color = P3Colors.Cyan,
-                                                    fontSize = 8.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    lineHeight = 9.sp,
-                                                )
-                                                Text(
-                                                    text = blk.entry.title.take(if (blk.totalCols > 1) 2 else 4).uppercase(),
-                                                    color = P3Colors.White,
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.Black,
-                                                    maxLines = 1,
-                                                )
-                                            } else {
-                                                Text(
-                                                    text = if (!blk.entry.endTime.isNullOrBlank() && blk.totalCols == 1) "${blk.entry.time}–${blk.entry.endTime}" else blk.entry.time,
-                                                    color = P3Colors.Cyan,
+                                                    text = blk.entry.time,
+                                                    color = if (isCurrentBlock) P3Colors.Yellow else P3Colors.Cyan,
                                                     fontSize = 8.5.sp,
                                                     fontWeight = FontWeight.ExtraBold,
                                                     maxLines = 1,
@@ -437,19 +439,59 @@ fun ScheduleScreen(
                                                 Text(
                                                     text = blk.entry.title,
                                                     color = P3Colors.White,
-                                                    fontSize = 10.sp,
+                                                    fontSize = 9.5.sp,
                                                     fontWeight = FontWeight.ExtraBold,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
                                                 )
-                                                if (hDp >= 48f && blk.totalCols == 1 && blk.entry.sub.isNotBlank()) {
+                                            }
+                                        } else {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(start = 5.dp, end = 3.dp, top = 2.dp, bottom = 2.dp),
+                                            ) {
+                                                if (ui.sched7d) {
                                                     Text(
-                                                        text = blk.entry.sub,
-                                                        color = P3Colors.TextMuted.copy(alpha = 0.8f),
+                                                        text = blk.entry.time.take(2),
+                                                        color = if (isCurrentBlock) P3Colors.Yellow else P3Colors.Cyan,
+                                                        fontSize = 8.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        lineHeight = 9.sp,
+                                                    )
+                                                    Text(
+                                                        text = blk.entry.title.take(if (blk.totalCols > 1) 2 else 4).uppercase(),
+                                                        color = P3Colors.White,
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Black,
+                                                        maxLines = 1,
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        text = if (!blk.entry.endTime.isNullOrBlank() && blk.totalCols == 1) "${blk.entry.time}–${blk.entry.endTime}" else blk.entry.time,
+                                                        color = if (isCurrentBlock) P3Colors.Yellow else P3Colors.Cyan,
                                                         fontSize = 8.5.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        maxLines = 1,
+                                                    )
+                                                    Text(
+                                                        text = blk.entry.title,
+                                                        color = P3Colors.White,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                     )
+                                                    if (hDp >= 48f && blk.totalCols == 1 && blk.entry.sub.isNotBlank()) {
+                                                        Text(
+                                                            text = blk.entry.sub,
+                                                            color = P3Colors.TextMuted.copy(alpha = 0.8f),
+                                                            fontSize = 8.5.sp,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -498,9 +540,18 @@ fun ScheduleScreen(
 private fun packOverlaps(entries: List<ResolvedAgendaEntry>): List<PositionedBlock> {
     data class Raw(val e: ResolvedAgendaEntry, val s: Int, val en: Int)
     val sorted = entries.map { e ->
-        val s = DateUtils.parseMinutes(e.time).coerceIn(START_HOUR * 60, (END_HOUR + 1) * 60 - 30)
-        val rawEnd = if (!e.endTime.isNullOrBlank()) DateUtils.parseMinutes(e.endTime) else s + 60
-        val en = max(s + 30, rawEnd).coerceAtMost((END_HOUR + 1) * 60)
+        val rawStart = DateUtils.parseMinutes(e.time)
+        val s = if (!e.isRecurring) {
+            rawStart.coerceIn(START_HOUR * 60, (END_HOUR + 1) * 60 - 60)
+        } else {
+            rawStart.coerceIn(START_HOUR * 60, (END_HOUR + 1) * 60 - 30)
+        }
+        val en = if (!e.isRecurring) {
+            min((END_HOUR + 1) * 60, s + 60)
+        } else {
+            val rawEnd = if (!e.endTime.isNullOrBlank()) DateUtils.parseMinutes(e.endTime) else s + 60
+            max(s + 30, rawEnd).coerceAtMost((END_HOUR + 1) * 60)
+        }
         Raw(e, s, en)
     }.sortedWith(compareBy({ it.s }, { -it.en }))
 
