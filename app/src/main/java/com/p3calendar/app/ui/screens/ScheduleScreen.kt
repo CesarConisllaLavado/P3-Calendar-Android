@@ -98,12 +98,55 @@ fun ScheduleScreen(
         set
     }
 
+    val firstDay = weekDates.first()
+    val lastDay = weekDates.last()
+    val weekMonthLabel = when {
+        firstDay.monthValue == lastDay.monthValue ->
+            "${Defaults.MONTH_NAMES[firstDay.monthValue - 1]} · ${firstDay.year}"
+        firstDay.year == lastDay.year ->
+            "${Defaults.MONTH_SHORT[firstDay.monthValue - 1].uppercase()} – ${Defaults.MONTH_SHORT[lastDay.monthValue - 1].uppercase()} · ${firstDay.year}"
+        else ->
+            "${Defaults.MONTH_SHORT[firstDay.monthValue - 1].uppercase()} ${firstDay.year} – ${Defaults.MONTH_SHORT[lastDay.monthValue - 1].uppercase()} ${lastDay.year}"
+    }
+    val weekRangeLabel = if (firstDay.monthValue == lastDay.monthValue) {
+        "${firstDay.dayOfMonth} – ${lastDay.dayOfMonth}"
+    } else {
+        "${DateUtils.formatShortDate(firstDay)} – ${DateUtils.formatShortDate(lastDay)}"
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        // Active week month + date range
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = weekMonthLabel,
+                color = P3Colors.Cyan,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontStyle = FontStyle.Italic,
+                letterSpacing = 0.8.sp,
+                maxLines = 1,
+            )
+            Text(
+                text = weekRangeLabel,
+                color = P3Colors.TextMuted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                fontStyle = FontStyle.Italic,
+                maxLines = 1,
+            )
+        }
+
         // Toolbar: ‹ Hoy › | 3D/7D | ✎ Editar | +
         Row(
             modifier = Modifier.fillMaxWidth(),
