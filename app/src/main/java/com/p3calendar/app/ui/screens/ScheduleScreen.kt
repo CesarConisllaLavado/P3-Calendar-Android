@@ -18,20 +18,25 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,13 +53,14 @@ import com.p3calendar.app.ui.theme.ChamferShape
 import com.p3calendar.app.ui.theme.P3Colors
 import com.p3calendar.app.ui.theme.SlantShape
 import com.p3calendar.app.util.DateUtils
+import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.LocalTime
 import kotlin.math.max
 import kotlin.math.min
 
-private const val START_HOUR = 7
-private const val END_HOUR = 22
+private const val START_HOUR = 0
+private const val END_HOUR = 23
 private val ROW_HEIGHT_DP = 46.dp
 
 private data class PositionedBlock(
@@ -192,13 +198,33 @@ fun ScheduleScreen(
                     else Modifier
                 )
         ) {
-            val hourAxisWidth = if (ui.sched7d) 38.dp else 46.dp
+            val hourAxisWidth = if (ui.sched7d) 40.dp else 48.dp
             val colWidth = (if (ui.sched7d) (maxWidth - hourAxisWidth) / 7f else (maxWidth - hourAxisWidth) / 3f).coerceAtLeast(1.dp)
             val hScroll = rememberScrollState()
             val vScroll = rememberScrollState()
             val totalHeight = ROW_HEIGHT_DP * hours.size
-            val now = LocalTime.now()
-            val nowMin = now.hour * 60 + now.minute
+            val density = LocalDensity.current
+
+            var nowTime by remember { mutableStateOf(LocalTime.now()) }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    delay(30_000L)
+                    nowTime = LocalTime.now()
+                }
+            }
+            val currentHour = nowTime.hour
+            val nowMin = nowTime.hour * 60 + nowTime.minute
+            val nowLabel = "%02d:%02d".format(nowTime.hour, nowTime.minute)
+            val nowYDp = ((nowMin - START_HOUR * 60) / 60f) * ROW_HEIGHT_DP.value
+            val hasTodayInWeek = weekDates.any { it == ui.today }
+
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                val viewportPx = with(density) { (maxHeight - 36.dp).toPx().coerceAtLeast(0f) }
+                val nowTopPx = with(density) { nowYDp.dp.toPx() }
+                val target = (nowTopPx - viewportPx * 0.35f).toInt().coerceAtLeast(0)
+                vScroll.scrollTo(target)
+            }
 
             Column(modifier = Modifier.fillMaxSize()) {
                 // Header row
@@ -253,33 +279,57 @@ fun ScheduleScreen(
                         .weight(1f)
                         .verticalScroll(vScroll)
                 ) {
-                    // Hours column (dynamic HH:30 only where used!)
-                    Column(modifier = Modifier.width(hourAxisWidth)) {
-                        hours.forEach { hr ->
+                    // Hours column (dynamic HH:30 only where used + live current-hour pill)
+                    Box(modifier = Modifier.width(hourAxisWidth).height(totalHeight)) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            hours.forEach { hr ->
+                                val isCurHour = hr == currentHour
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(ROW_HEIGHT_DP)
+                                        .border(0.5.dp, Color(0x1CFFFFFF)),
+                                ) {
+                                    Text(
+                                        text = "%02d:00".format(hr),
+                                        color = if (isCurHour) P3Colors.Yellow else P3Colors.TextMuted.copy(alpha = 0.85f),
+                                        fontSize = if (ui.sched7d) 9.sp else 10.5.sp,
+                                        fontWeight = if (isCurHour) FontWeight.Black else FontWeight.Bold,
+                                        fontStyle = FontStyle.Italic,
+                                        modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 4.dp),
+                                    )
+                                    if (hr in halfHoursInUse) {
+                                        Text(
+                                            text = "%02d:30".format(hr),
+                                            color = P3Colors.Cyan.copy(alpha = 0.85f),
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontStyle = FontStyle.Italic,
+                                            modifier = Modifier.align(Alignment.CenterEnd).offset(y = 0.dp).padding(end = 4.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (hasTodayInWeek) {
+                            val pillY = (nowYDp - 9f).coerceIn(0f, totalHeight.value - 18f)
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(ROW_HEIGHT_DP)
-                                    .border(0.5.dp, Color(0x1CFFFFFF)),
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = (-2).dp, y = pillY.dp)
+                                    .background(P3Colors.Yellow, SlantShape(4.dp))
+                                    .padding(horizontal = if (ui.sched7d) 3.dp else 5.dp, vertical = 2.dp)
                             ) {
                                 Text(
-                                    text = "%02d:00".format(hr),
-                                    color = P3Colors.TextMuted.copy(alpha = 0.85f),
-                                    fontSize = if (ui.sched7d) 9.sp else 10.5.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    text = nowLabel,
+                                    color = P3Colors.Navy,
+                                    fontSize = if (ui.sched7d) 8.5.sp else 9.5.sp,
+                                    fontWeight = FontWeight.Black,
                                     fontStyle = FontStyle.Italic,
-                                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 4.dp),
+                                    lineHeight = 10.sp,
+                                    maxLines = 1,
                                 )
-                                if (hr in halfHoursInUse) {
-                                    Text(
-                                        text = "%02d:30".format(hr),
-                                        color = P3Colors.Cyan.copy(alpha = 0.85f),
-                                        fontSize = 8.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontStyle = FontStyle.Italic,
-                                        modifier = Modifier.align(Alignment.CenterEnd).offset(y = 0.dp).padding(end = 4.dp),
-                                    )
-                                }
                             }
                         }
                     }
@@ -317,12 +367,26 @@ fun ScheduleScreen(
                                 Column(modifier = Modifier.fillMaxSize()) {
                                     hours.forEach { hr ->
                                         val isAnchored = ui.schedEditMode && anchorDayIdx == dayIdx && anchorHour == hr
+                                        val isCurrentHourSlot = isToday && hr == currentHour
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .height(ROW_HEIGHT_DP)
-                                                .background(if (isAnchored) P3Colors.Cyan.copy(alpha = 0.28f) else Color.Transparent)
-                                                .border(0.5.dp, if (ui.schedEditMode) P3Colors.Cyan.copy(alpha = 0.22f) else Color(0x18FFFFFF))
+                                                .background(
+                                                    when {
+                                                        isAnchored -> P3Colors.Cyan.copy(alpha = 0.28f)
+                                                        isCurrentHourSlot -> P3Colors.Yellow.copy(alpha = 0.16f)
+                                                        else -> Color.Transparent
+                                                    }
+                                                )
+                                                .border(
+                                                    width = if (isCurrentHourSlot) 1.dp else 0.5.dp,
+                                                    color = when {
+                                                        isCurrentHourSlot -> P3Colors.Yellow.copy(alpha = 0.52f)
+                                                        ui.schedEditMode -> P3Colors.Cyan.copy(alpha = 0.22f)
+                                                        else -> Color(0x18FFFFFF)
+                                                    },
+                                                )
                                                 .clickable {
                                                     if (!ui.schedEditMode) return@clickable
                                                     val curDay = anchorDayIdx
@@ -334,7 +398,7 @@ fun ScheduleScreen(
                                                         val startH = min(curHr, hr)
                                                         val endH = min(END_HOUR + 1, max(curHr, hr) + 1)
                                                         val startStr = "%02d:00".format(startH)
-                                                        val endStr = "%02d:00".format(endH.coerceAtMost(23))
+                                                        val endStr = if (endH >= 24) "23:59" else "%02d:00".format(endH)
                                                         anchorDayIdx = null
                                                         anchorHour = null
                                                         repo.openSheet(
@@ -517,14 +581,19 @@ fun ScheduleScreen(
                                 }
 
                                 // Now line on today's column
-                                if (isToday && nowMin in (START_HOUR * 60)..((END_HOUR + 1) * 60)) {
-                                    val yDp = ((nowMin - START_HOUR * 60) / 60f) * ROW_HEIGHT_DP.value
+                                if (isToday) {
                                     Box(
                                         modifier = Modifier
-                                            .offset(y = yDp.dp)
+                                            .offset(y = nowYDp.dp)
                                             .fillMaxWidth()
                                             .height(2.dp)
                                             .background(P3Colors.Yellow)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .offset(x = 0.dp, y = (nowYDp - 3f).coerceAtLeast(0f).dp)
+                                            .size(8.dp)
+                                            .background(P3Colors.Yellow, CircleShape)
                                     )
                                 }
                             }
