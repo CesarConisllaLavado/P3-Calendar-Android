@@ -18,6 +18,7 @@ class ApiClient(
 ) {
     companion object {
         const val MOBILE_REDIRECT_URI = "p3calendar://auth/callback"
+        const val GITHUB_LATEST_RELEASE_URL = "https://api.github.com/repos/CesarConisllaLavado/P3-Calendar-Android/releases/latest"
     }
 
     private val json = Json {
@@ -105,5 +106,21 @@ class ApiClient(
         runCatching {
             client.newCall(req).execute().use { res -> res.code }
         }.getOrDefault(-1)
+    }
+
+    suspend fun fetchLatestRelease(): GitHubRelease? = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url(GITHUB_LATEST_RELEASE_URL)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "P3-Calendar-Android")
+            .get()
+            .build()
+        runCatching {
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val text = res.body?.string().orEmpty()
+                json.decodeFromString<GitHubRelease>(text)
+            }
+        }.getOrNull()
     }
 }
