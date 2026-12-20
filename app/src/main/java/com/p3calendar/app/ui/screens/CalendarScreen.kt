@@ -11,7 +11,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,17 +23,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,7 +46,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -66,10 +66,25 @@ import com.p3calendar.app.util.DateUtils
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.YearMonth
 import java.time.temporal.ChronoUnit
-import kotlin.math.abs
+
+private const val PAGER_COUNT = 10000
+private const val PAGER_ORIGIN = 5000
+private val MONTH_EPOCH: YearMonth = YearMonth.of(2026, 1)
+private val WEEK_EPOCH_MONDAY: LocalDate = LocalDate.of(2026, 1, 5)
+
+private fun monthPageFor(year: Int, month: Int): Int =
+    (PAGER_ORIGIN + (year - MONTH_EPOCH.year) * 12 + (month - MONTH_EPOCH.monthValue)).coerceIn(0, PAGER_COUNT - 1)
+
+private fun weekPageFor(date: LocalDate): Int {
+    val monday = date.with(DayOfWeek.MONDAY)
+    val weeks = Math.floorDiv(ChronoUnit.DAYS.between(WEEK_EPOCH_MONDAY, monday), 7L).toInt()
+    return (PAGER_ORIGIN + weeks).coerceIn(0, PAGER_COUNT - 1)
+}
 
 @Composable
 fun CalendarScreen(
@@ -77,13 +92,61 @@ fun CalendarScreen(
     repo: CalendarRepository,
 ) {
     val haptic = LocalHapticFeedback.current
-    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val currentCalMode by rememberUpdatedState(ui.calMode)
-    val swipeThresholdPx = remember(density) { with(density) { 52.dp.toPx() } }
     var holdingDate by remember { mutableStateOf<LocalDate?>(null) }
     var holdProgress by remember { mutableFloatStateOf(0f) }
     var holdJob by remember { mutableStateOf<Job?>(null) }
+
+    val monthPagerState = rememberPagerState(
+        initialPage = monthPageFor(ui.currentYear, ui.currentMonth),
+        pageCount = { PAGER_COUNT },
+    )
+    val weekPagerState = rememberPagerState(
+        initialPage = weekPageFor(ui.selectedDate),
+        pageCount = { PAGER_COUNT },
+    )
+
+    LaunchedEffect(monthPagerState.isScrollInProgress, weekPagerState.isScrollInProgress) {
+        if (monthPagerState.isScrollInProgress || weekPagerState.isScrollInProgress) {
+            holdJob?.cancel()
+            holdingDate = null
+            holdProgress = 0f
+        }
+    }
+
+    LaunchedEffect(monthPagerState.settledPage, ui.calMode) {
+        if (ui.calMode != CalendarViewMode.MONTH) return@LaunchedEffect
+        val targetYm = MONTH_EPOCH.plusMonths((monthPagerState.settledPage - PAGER_ORIGIN).toLong())
+        if (targetYm.year != ui.currentYear || targetYm.monthValue != ui.currentMonth) {
+            val clampedDay = ui.selectedDate.dayOfMonth.coerceAtMost(targetYm.lengthOfMonth())
+            repo.selectDate(targetYm.atDay(clampedDay))
+        }
+    }
+
+    LaunchedEffect(ui.calMode, ui.currentYear, ui.currentMonth) {
+        if (ui.calMode != CalendarViewMode.MONTH) return@LaunchedEffect
+        val desired = monthPageFor(ui.currentYear, ui.currentMonth)
+        if (monthPagerState.currentPage != desired && !monthPagerState.isScrollInProgress) {
+            monthPagerState.animateScrollToPage(desired)
+        }
+    }
+
+    LaunchedEffect(weekPagerState.settledPage, ui.calMode) {
+        if (ui.calMode != CalendarViewMode.WEEK) return@LaunchedEffect
+        val targetMonday = WEEK_EPOCH_MONDAY.plusWeeks((weekPagerState.settledPage - PAGER_ORIGIN).toLong())
+        val selectedMonday = ui.selectedDate.with(DayOfWeek.MONDAY)
+        if (targetMonday != selectedMonday) {
+            repo.selectDate(targetMonday.plusDays(DateUtils.weekdayIndex(ui.selectedDate).toLong()))
+        }
+    }
+
+    LaunchedEffect(ui.calMode, ui.selectedDate) {
+        if (ui.calMode != CalendarViewMode.WEEK) return@LaunchedEffect
+        val desired = weekPageFor(ui.selectedDate)
+        if (weekPagerState.currentPage != desired && !weekPagerState.isScrollInProgress) {
+            weekPagerState.animateScrollToPage(desired)
+        }
+    }
 
     val pulseTransition = rememberInfiniteTransition(label = "triPulse")
     val triScale by pulseTransition.animateFloat(
@@ -93,8 +156,10 @@ fun CalendarScreen(
         label = "triScale",
     )
 
-    val monthWeeks = remember(ui.currentYear, ui.currentMonth, ui.today, ui.state.settings) {
-        DateUtils.buildMonthWeeks(ui.currentYear, ui.currentMonth, ui.today, ui.state.settings)
+    val displayYm = if (ui.calMode == CalendarViewMode.MONTH) {
+        MONTH_EPOCH.plusMonths((monthPagerState.currentPage - PAGER_ORIGIN).toLong())
+    } else {
+        YearMonth.of(ui.currentYear, ui.currentMonth)
     }
 
     val agenda = remember(ui.selectedDate, ui.calLayer, ui.state) {
@@ -197,35 +262,6 @@ fun CalendarScreen(
             }
         }
 
-        // Swipeable month/week header and grid
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .pointerInput(swipeThresholdPx) {
-                    var dragAccum = 0f
-                    var didSwitch = false
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            dragAccum = 0f
-                            didSwitch = false
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            dragAccum += dragAmount
-                            if (!didSwitch && abs(dragAccum) >= swipeThresholdPx) {
-                                holdJob?.cancel()
-                                holdingDate = null
-                                holdProgress = 0f
-                                val delta = if (dragAccum < 0f) 1 else -1
-                                if (currentCalMode == CalendarViewMode.MONTH) repo.shiftMonth(delta) else repo.shiftWeek(delta)
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                didSwitch = true
-                            }
-                        },
-                    )
-                },
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
         // Month/Week navigation bar
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -233,7 +269,7 @@ fun CalendarScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "${Defaults.MONTH_NAMES[ui.currentMonth - 1]} · ${ui.currentYear}",
+                text = "${Defaults.MONTH_NAMES[displayYm.monthValue - 1]} · ${displayYm.year}",
                 color = P3Colors.White,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.ExtraBold,
@@ -250,7 +286,15 @@ fun CalendarScreen(
                     color = P3Colors.White,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
-                        .clickable { if (ui.calMode == CalendarViewMode.MONTH) repo.shiftMonth(-1) else repo.shiftWeek(-1) }
+                        .clickable {
+                            scope.launch {
+                                if (ui.calMode == CalendarViewMode.MONTH) {
+                                    monthPagerState.animateScrollToPage((monthPagerState.currentPage - 1).coerceAtLeast(0))
+                                } else {
+                                    weekPagerState.animateScrollToPage((weekPagerState.currentPage - 1).coerceAtLeast(0))
+                                }
+                            }
+                        }
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 )
                 Text(
@@ -267,7 +311,15 @@ fun CalendarScreen(
                     color = P3Colors.White,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
-                        .clickable { if (ui.calMode == CalendarViewMode.MONTH) repo.shiftMonth(1) else repo.shiftWeek(1) }
+                        .clickable {
+                            scope.launch {
+                                if (ui.calMode == CalendarViewMode.MONTH) {
+                                    monthPagerState.animateScrollToPage((monthPagerState.currentPage + 1).coerceAtMost(PAGER_COUNT - 1))
+                                } else {
+                                    weekPagerState.animateScrollToPage((weekPagerState.currentPage + 1).coerceAtMost(PAGER_COUNT - 1))
+                                }
+                            }
+                        }
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
@@ -306,8 +358,22 @@ fun CalendarScreen(
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x38FFFFFF)))
 
-            // 5/6 week rows
-            monthWeeks.forEach { row ->
+            // Smooth horizontally sliding 5/6 week month pages
+            HorizontalPager(
+                state = monthPagerState,
+                beyondViewportPageCount = 1,
+                verticalAlignment = Alignment.Top,
+                modifier = Modifier.fillMaxWidth(),
+            ) { page ->
+                val pageYm = MONTH_EPOCH.plusMonths((page - PAGER_ORIGIN).toLong())
+                val pageWeeks = remember(pageYm, ui.today, ui.state.settings) {
+                    DateUtils.buildMonthWeeks(pageYm.year, pageYm.monthValue, ui.today, ui.state.settings)
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    pageWeeks.forEach { row ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -470,10 +536,19 @@ fun CalendarScreen(
                 }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x1CFFFFFF)))
             }
+                }
+            }
         } else {
-            // Compact mobile Week mode strip + vertical timeline
-            val weekDates = remember(ui.selectedDate) { DateUtils.weekDatesFromAnchor(ui.selectedDate) }
-            Row(
+            // Smooth horizontally sliding Week mode strip
+            HorizontalPager(
+                state = weekPagerState,
+                beyondViewportPageCount = 1,
+                verticalAlignment = Alignment.Top,
+                modifier = Modifier.fillMaxWidth(),
+            ) { page ->
+                val monday = WEEK_EPOCH_MONDAY.plusWeeks((page - PAGER_ORIGIN).toLong())
+                val weekDates = remember(monday) { (0..6).map { monday.plusDays(it.toLong()) } }
+                Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(P3Colors.GlassDark)
@@ -526,7 +601,7 @@ fun CalendarScreen(
                     }
                 }
             }
-        }
+            }
         }
 
         // Integrated agenda panel ("Tu agenda")

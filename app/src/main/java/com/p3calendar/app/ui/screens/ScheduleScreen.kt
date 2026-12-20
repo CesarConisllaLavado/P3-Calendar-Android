@@ -259,7 +259,8 @@ fun ScheduleScreen(
             val nowMin = nowTime.hour * 60 + nowTime.minute
             val nowLabel = "%02d:%02d".format(nowTime.hour, nowTime.minute)
             val nowYDp = ((nowMin - START_HOUR * 60) / 60f) * ROW_HEIGHT_DP.value
-            val hasTodayInWeek = weekDates.any { it == ui.today }
+            val todayIdxInWeek = weekDates.indexOf(ui.today)
+            val hasTodayInWeek = todayIdxInWeek >= 0
 
             LaunchedEffect(Unit) {
                 withFrameNanos { }
@@ -267,6 +268,15 @@ fun ScheduleScreen(
                 val nowTopPx = with(density) { nowYDp.dp.toPx() }
                 val target = (nowTopPx - viewportPx * 0.35f).toInt().coerceAtLeast(0)
                 vScroll.scrollTo(target)
+            }
+
+            LaunchedEffect(ui.sched7d, ui.selectedDate, colWidth) {
+                if (ui.sched7d) return@LaunchedEffect
+                withFrameNanos { }
+                val focusIdx = if (todayIdxInWeek >= 0) todayIdxInWeek else weekDates.indexOf(ui.selectedDate).coerceAtLeast(0)
+                val startCol = (focusIdx - 1).coerceIn(0, 4)
+                val targetX = with(density) { (colWidth * startCol).toPx().toInt() }
+                hScroll.scrollTo(targetX)
             }
 
             Column(modifier = Modifier.fillMaxSize()) {
@@ -378,11 +388,12 @@ fun ScheduleScreen(
                     }
 
                     // Day lanes
-                    Row(
+                    Box(
                         modifier = Modifier
                             .height(totalHeight)
                             .then(if (ui.sched7d) Modifier else Modifier.horizontalScroll(hScroll))
                     ) {
+                    Row(modifier = Modifier.fillMaxHeight()) {
                         weekDates.forEachIndexed { dayIdx, d ->
                             val isToday = d == ui.today
                             val entries = repo.resolveEntriesForDate(d, CalendarLayer.ALL)
@@ -623,25 +634,29 @@ fun ScheduleScreen(
                                         }
                                     }
                                 }
-
-                                // Now line on today's column
-                                if (isToday) {
-                                    Box(
-                                        modifier = Modifier
-                                            .offset(y = nowYDp.dp)
-                                            .fillMaxWidth()
-                                            .height(2.dp)
-                                            .background(P3Colors.Yellow)
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .offset(x = 0.dp, y = (nowYDp - 3f).coerceAtLeast(0f).dp)
-                                            .size(8.dp)
-                                            .background(P3Colors.Yellow, CircleShape)
-                                    )
-                                }
                             }
                         }
+                    }
+
+                    // Continuous now line across all visible days
+                    if (hasTodayInWeek) {
+                        Box(
+                            modifier = Modifier
+                                .offset(y = nowYDp.dp)
+                                .width(colWidth * 7)
+                                .height(2.dp)
+                                .background(P3Colors.Yellow)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .offset(
+                                    x = (colWidth * todayIdxInWeek - 3.dp).coerceAtLeast(0.dp),
+                                    y = (nowYDp - 3f).coerceAtLeast(0f).dp,
+                                )
+                                .size(8.dp)
+                                .background(P3Colors.Yellow, CircleShape)
+                        )
+                    }
                     }
                 }
             }
