@@ -377,7 +377,7 @@ class CalendarRepository(private val appContext: Context) {
     ) {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return
-        val cleanSub = sub.trim().ifBlank { "Evento académico" }
+        val cleanSub = sub.trim()
         val targetDate = DateUtils.parseIsoDate(dateIso, _ui.value.selectedDate)
 
         persistAndSync { st ->
@@ -397,7 +397,7 @@ class CalendarRepository(private val appContext: Context) {
                 chip = mergedAgenda.first().title,
                 type = type,
                 milestone = milestone,
-                meta = "${DateUtils.formatShortDate(targetDate)} · $cleanSub",
+                meta = if (cleanSub.isNotEmpty()) "${DateUtils.formatShortDate(targetDate)} · $cleanSub" else DateUtils.formatShortDate(targetDate),
                 agenda = mergedAgenda,
             )
             st.copy(events = next)

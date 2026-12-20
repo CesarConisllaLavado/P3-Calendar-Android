@@ -203,7 +203,7 @@ private fun EventFormSheetContent(
             P3Input("FECHA (YYYY-MM-DD)", dateIso, { dateIso = it }, "2026-10-27", Modifier.weight(1.2f))
             P3Input("HORA (HH:MM)", time, { time = it }, "09:00", Modifier.weight(0.8f))
         }
-        P3Input("AULA / DETALLE", sub, { sub = it }, "Ej. Aula 204")
+        P3Input("LUGAR / DETALLE (OPCIONAL)", sub, { sub = it }, "Ej. Aula 204 / Consultorio")
         ColorPickerRow(type) { type = it }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(
@@ -324,26 +324,49 @@ private fun EventFormSheetContent(
         ColorPickerRow(type) { type = it }
     }
 
+    val canSave = !isRecurring || slots.isNotEmpty()
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End,
+        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Cancelar", color = P3Colors.TextMuted, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { repo.closeSheet() }.padding(12.dp))
-        Spacer(Modifier.width(8.dp))
-        Box(
-            modifier = Modifier
-                .background(P3Colors.Cyan, ChamferShape(6.dp))
-                .clickable {
-                    if (isRecurring) {
-                        repo.saveRecurring(editingRec?.id, title, category, modality, slots, sub, type, durationMode, startDate, endDate)
-                    } else {
-                        repo.savePunctualEvent(title, dateIso, time, sub, type, milestone, sheet.editingEventIso, sheet.editingEventIdx)
+        if (isEditing) {
+            Box(
+                modifier = Modifier
+                    .background(P3Colors.Crimson.copy(alpha = 0.14f), SlantShape(5.dp))
+                    .border(1.dp, P3Colors.CrimsonSoft.copy(alpha = 0.72f), SlantShape(5.dp))
+                    .clickable {
+                        if (editingRec != null) {
+                            repo.deleteRecurring(editingRec.id)
+                            repo.closeSheet()
+                        } else if (sheet.editingEventIso != null && sheet.editingEventIdx != null) {
+                            repo.requestDeleteEvent(sheet.editingEventIso, sheet.editingEventIdx)
+                        }
                     }
-                }
-                .padding(horizontal = 18.dp, vertical = 10.dp)
-        ) {
-            Text(if (isRecurring) "Guardar horario" else "Guardar evento", color = P3Colors.Navy, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
+                    .padding(horizontal = 14.dp, vertical = 9.dp)
+            ) {
+                Text("Eliminar", color = P3Colors.CrimsonSoft, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+            }
+        } else {
+            Spacer(Modifier.width(1.dp))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Cancelar", color = P3Colors.TextMuted, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { repo.closeSheet() }.padding(12.dp))
+            Spacer(Modifier.width(4.dp))
+            Box(
+                modifier = Modifier
+                    .background(if (canSave) P3Colors.Cyan else Color(0x44FFFFFF), ChamferShape(6.dp))
+                    .clickable(enabled = canSave) {
+                        if (isRecurring) {
+                            repo.saveRecurring(editingRec?.id, title, category, modality, slots, sub, type, durationMode, startDate, endDate)
+                        } else {
+                            repo.savePunctualEvent(title, dateIso, time, sub, type, milestone, sheet.editingEventIso, sheet.editingEventIdx)
+                        }
+                    }
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+            ) {
+                Text(if (isRecurring) "Guardar horario" else "Guardar evento", color = P3Colors.Navy, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
+            }
         }
     }
 }
@@ -519,7 +542,7 @@ private fun DetailSheetContent(
             ) {
                 DetailRow("DÍA", "${Defaults.WEEKDAYS_FULL[DateUtils.weekdayIndex(sheet.date)]} ${DateUtils.formatShortDate(sheet.date).uppercase()}")
                 DetailRow("HORARIO", if (!e.endTime.isNullOrBlank()) "${e.time}–${e.endTime}" else e.time, P3Colors.Cyan)
-                if (e.sub.isNotBlank()) DetailRow("AULA / DETALLE", e.sub)
+                if (e.sub.isNotBlank()) DetailRow("LUGAR / DETALLE", e.sub)
             }
         }
     }
