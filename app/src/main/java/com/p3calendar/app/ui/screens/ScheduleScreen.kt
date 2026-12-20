@@ -447,6 +447,7 @@ fun ScheduleScreen(
                                                         repo.openSheet(
                                                             ActiveSheet.EventForm(
                                                                 initialRecurring = true,
+                                                                prefillDate = d,
                                                                 prefillSlots = listOf(RecurringTimeSlot(dayIdx, startStr, endStr)),
                                                             )
                                                         )
