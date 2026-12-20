@@ -759,8 +759,7 @@ private fun AccountSettingsSheetContent(
         Text("Usar la fecha real de hoy", color = P3Colors.White, fontSize = 12.sp)
     }
 
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("Restaurar ejemplo", color = P3Colors.TextMuted, fontSize = 11.5.sp, modifier = Modifier.clickable { repo.restoreDemoData() }.padding(6.dp))
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         Text("Reiniciar todo", color = P3Colors.CrimsonSoft, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { repo.openSheet(ActiveSheet.ResetConfirm) }.padding(6.dp))
     }
 
