@@ -282,7 +282,12 @@ class CalendarRepository(private val appContext: Context) {
     }
 
     // Navigation & View state
-    fun switchTab(tab: NavTab) = _ui.update { it.copy(tab = tab) }
+    fun switchTab(tab: NavTab) = _ui.update {
+        it.copy(
+            tab = tab,
+            calLayer = if (tab == NavTab.CALENDAR) CalendarLayer.EVENTS else it.calLayer,
+        )
+    }
     fun setCalLayer(layer: CalendarLayer) = _ui.update { it.copy(calLayer = layer) }
     fun setCalMode(mode: CalendarViewMode) = _ui.update { it.copy(calMode = mode) }
     fun setTaskFilter(filter: TaskFilter) = _ui.update { it.copy(taskFilter = filter) }
@@ -475,6 +480,11 @@ class CalendarRepository(private val appContext: Context) {
                 st.recurring + item
             }
             st.copy(recurring = next)
+        }
+        _ui.update {
+            if (it.tab == NavTab.CALENDAR && it.calLayer == CalendarLayer.EVENTS) {
+                it.copy(calLayer = CalendarLayer.RECURRING)
+            } else it
         }
         closeSheet()
     }
