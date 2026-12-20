@@ -6,12 +6,12 @@ Aplicación nativa Android para **P3 Calendar** con estética Persona 3 Reload, 
 ## Características incluidas
 
 - **5 pestañas principales** en barra inferior P3R (icono minimalista + etiqueta corta con doble cinta inclinada blanca y carmesí):
-  - `Cal.`: vista **Mes** y **Semana**, selector de capas (`Eventos | Horario | Todo`), anillo cian permanente en hoy, pulsación larga con aro amarillo de llenado (`Editar Día`), doble toque para crear, agenda integrada y tarjeta de próximo hito/semestre.
-  - `Horario`: vista vertical **`3D` deslizable** por defecto + botón **`7D`** compacto, horas `07:00–22:00`, etiquetas `HH:30` dinámicas solo donde haya eventos en media hora, packing automático de solapamientos, columna de hoy resaltada en cian, modo edición en **2 toques** y ficha de detalle en solo lectura.
+  - `Cal.`: vista **Mes** y **Semana**, selector de capas (`Eventos | Horario | Todo`, reinicia a `Eventos` al volver a `Cal.`), anillo cian permanente en hoy, pulsación larga con aro amarillo de llenado (`Editar Día`), doble toque para crear, agenda integrada y tarjeta de próximo hito/semestre.
+  - `Horario`: vista vertical **`3D` deslizable** por defecto + botón **`7D`** compacto, **24h (`00:00–23:00`)** con auto-scroll y resalte en vivo de la hora actual (línea + píldora amarilla `HH:mm`), etiquetas `HH:30` dinámicas solo donde haya eventos en media hora, packing automático de solapamientos, altura mínima completa para eventos puntuales, bloques micro compactos, doble toque para editar, modo edición en **2 toques** y ficha de detalle en solo lectura.
   - `Mat.`: catálogo CRUD de materias con códigos, horarios, barra de progreso y acceso rápido `+ Evento`.
   - `Tareas`: filtros (`Todos`, `Exám.`, `Entreg.`, `Listos`), alta rápida y marcado con tachado.
   - `Sem.`: 3 KPIs, mapa interactivo de semanas (`S1..SN` con salto directo al calendario) y lista de hitos.
-- **Sheets nativos (`ModalBottomSheet`)**: crear/editar evento puntual o actividad recurrente con `slots[]` múltiples y vigencia (`Para siempre` / `Semestre` / `Fechas`), gestor (`Día` / `Eventos` / `Horario`), detalle solo lectura, confirmación de borrado con espera `1.5s`, formulario de materia, cuenta/ajustes y reinicio seguro.
+- **Sheets nativos (`ModalBottomSheet`)**: crear/editar evento puntual (`Lugar / Detalle` opcional) o actividad recurrente con `slots[]` múltiples y vigencia (`Para siempre` / `Semestre` / `Fechas`), botón **Eliminar** dentro del modal de edición, gestor (`Día` / `Eventos` / `Horario`), detalle solo lectura (sin borrado accidental), confirmación de borrado con espera `1.5s`, formulario de materia, cuenta/ajustes y reinicio seguro.
 - **Autenticación y sincronización**: Google OAuth (Chrome Custom Tabs) y Magic Link usando el deep link `p3calendar://auth/callback`, persistencia local con `DataStore` (offline-first) y `GET`/`PUT /api/state` con `recurring`.
 - **Notificaciones en español natural** (`En 1 h`, `En 30 min`, `En 10 min`, `Ahora`):
   - Eventos puntuales: `60 min` antes.
