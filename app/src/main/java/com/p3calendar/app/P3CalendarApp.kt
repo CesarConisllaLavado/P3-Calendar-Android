@@ -23,14 +23,14 @@ class P3CalendarApp : Application() {
                 "Eventos y entregas",
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
-                description = "Avisos 1 hora antes de eventos puntuales"
+                description = "Avisos 1 hora antes y al iniciar eventos puntuales"
             },
             NotificationChannel(
                 AlarmScheduler.CHANNEL_PRESENCIAL,
                 "Horario presencial",
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
-                description = "Avisos 1 hora y 30 min antes de clases o turnos presenciales"
+                description = "Avisos 1 hora, 30 min antes y al iniciar actividades presenciales"
             },
             NotificationChannel(
                 AlarmScheduler.CHANNEL_VIRTUAL,

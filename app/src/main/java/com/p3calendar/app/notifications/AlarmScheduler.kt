@@ -35,7 +35,7 @@ object AlarmScheduler {
         }
     }
 
-    /** Reprograma las notificaciones exactas de los próximos 14 días sin duplicados. */
+    /** Reprograma las notificaciones exactas de los próximos 14 días (aviso previo y hora exacta de inicio). */
     fun rescheduleAll(context: Context, state: CalendarStatePayload) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         cancelAllPrevious(context, am)
@@ -77,7 +77,8 @@ object AlarmScheduler {
             newIds.add(requestCode.toString())
         }
 
-        // 1) Eventos puntuales -> 1 hora antes
+        // 1) Eventos puntuales -> 1 hora antes y a la hora exacta de inicio
+        val punctualLeads = listOf(60L, 0L)
         for (offset in 0..14) {
             val d = today.plusDays(offset.toLong())
             val iso = with(DateUtils) { d.toIsoKey() }
@@ -85,14 +86,22 @@ object AlarmScheduler {
             ev.agenda.forEachIndexed { idx, item ->
                 val mins = DateUtils.parseMinutes(item.time)
                 val startDt = LocalDateTime.of(d, LocalTime.of(mins / 60, mins % 60))
-                val trigger = startDt.minusMinutes(60)
-                val title = "${item.title.ifBlank { ev.chip }} en 1 hora"
+                val name = item.title.ifBlank { ev.chip }
                 val body = listOf(item.time, item.sub).filter { it.isNotBlank() }.joinToString(" · ")
-                scheduleItem("ev|$iso|$idx|${item.time}|60", trigger, title, body, CHANNEL_EVENTS)
+                punctualLeads.forEach { lead ->
+                    val title = if (lead == 0L) "$name empieza ahora" else "$name en 1 hora"
+                    scheduleItem(
+                        key = "ev|$iso|$idx|${item.time}|$lead",
+                        triggerDateTime = startDt.minusMinutes(lead),
+                        title = title,
+                        body = body,
+                        channelId = CHANNEL_EVENTS,
+                    )
+                }
             }
         }
 
-        // 2) Horario recurrente -> presencial (-60, -30) | virtual (-60, -10, 0)
+        // 2) Horario recurrente -> presencial (-60, -30, 0) | virtual (-60, -10, 0)
         for (offset in 0..14) {
             val d = today.plusDays(offset.toLong())
             val wd = DateUtils.weekdayIndex(d)
@@ -100,7 +109,7 @@ object AlarmScheduler {
                 .filter { DateUtils.isRecurringActiveOnDate(it, d, state.settings) }
                 .forEach { rec ->
                     val isVirtual = rec.modality == "virtual"
-                    val leads = if (isVirtual) listOf(60L, 10L, 0L) else listOf(60L, 30L)
+                    val leads = if (isVirtual) listOf(60L, 10L, 0L) else listOf(60L, 30L, 0L)
                     val channel = if (isVirtual) CHANNEL_VIRTUAL else CHANNEL_PRESENCIAL
                     rec.effectiveSlots()
                         .filter { it.weekday == wd }
