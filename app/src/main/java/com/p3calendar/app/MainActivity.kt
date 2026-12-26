@@ -32,6 +32,7 @@ import com.p3calendar.app.ui.screens.SemesterScreen
 import com.p3calendar.app.ui.screens.SubjectsScreen
 import com.p3calendar.app.ui.screens.TasksScreen
 import com.p3calendar.app.ui.theme.P3Backdrop
+import com.p3calendar.app.util.DateUtils
 
 class MainActivity : ComponentActivity() {
     private lateinit var repository: CalendarRepository
@@ -53,9 +54,15 @@ class MainActivity : ComponentActivity() {
                 NavTab.CALENDAR -> Defaults.MONTH_NAMES.getOrElse(ui.currentMonth - 1) { "OCTUBRE" }
                 else -> ui.tab.watermark
             }
+            val scheduleWeekLabel = DateUtils.semesterWeekNumber(
+                ui.selectedDate,
+                DateUtils.parseIsoDate(ui.state.settings.semesterStart),
+            ).let { wk ->
+                if (wk in 1..ui.state.settings.totalWeeks.coerceIn(8, 26)) "S$wk" else ""
+            }
             val (topTitle, topAccent) = when (ui.tab) {
                 NavTab.CALENDAR -> Defaults.MONTH_NAMES.getOrElse(ui.currentMonth - 1) { "OCTUBRE" } to "${ui.currentYear}"
-                NavTab.SCHEDULE -> "HORARIO SEMANAL" to ""
+                NavTab.SCHEDULE -> "HORARIO" to scheduleWeekLabel
                 NavTab.SUBJECTS -> "MATERIAS" to "%02d".format(ui.state.subjects.size)
                 NavTab.TASKS -> "PENDIENTES" to "%02d".format(ui.state.tasks.count { !it.done })
                 NavTab.SEMESTER -> ui.state.settings.semesterName.uppercase() to "${DateUtilsYear(ui.state.settings.semesterStart)}"

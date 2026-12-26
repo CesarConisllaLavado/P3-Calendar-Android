@@ -72,6 +72,7 @@ object DateUtils {
     data class MonthGridRow(
         val semLabel: String,
         val hasToday: Boolean,
+        val allOutside: Boolean,
         val days: List<MonthGridCell>,
     )
 
@@ -88,6 +89,7 @@ object DateUtils {
         val total = settings.totalWeeks.coerceIn(8, 26)
         val rows = mutableListOf<MonthGridRow>()
 
+        // Always return 6 fixed rows (42 cells) for 0dp layout shift across months
         for (r in 0 until 6) {
             val rowMonday = first.plusDays((r * 7 - offset).toLong())
             val wk = semesterWeekNumber(rowMonday, semStart)
@@ -102,8 +104,8 @@ object DateUtils {
                     isToday = !isOut && d == today,
                 )
             }
-            if (cells.all { it.isOutside }) continue
-            rows.add(MonthGridRow(label, cells.any { it.isToday }, cells))
+            val allOut = cells.all { it.isOutside }
+            rows.add(MonthGridRow(label, cells.any { it.isToday }, allOut, cells))
         }
         return rows
     }

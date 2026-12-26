@@ -26,18 +26,16 @@ sealed interface ActiveSheet {
         val editingRecurringId: String? = null,
         val initialRecurring: Boolean = false,
         val prefillDate: LocalDate? = null,
+        val prefillTime: String? = null,
         val prefillTitle: String = "",
         val prefillSub: String = "",
         val prefillType: String = "cyan",
         val prefillSlots: List<RecurringTimeSlot>? = null,
     ) : ActiveSheet
 
-    data class Manager(val focusDate: LocalDate? = null) : ActiveSheet
-    data class Detail(val entry: ResolvedAgendaEntry, val date: LocalDate) : ActiveSheet
-    data class DeleteConfirm(val target: PendingDeleteTarget) : ActiveSheet
     data class SubjectForm(val editIndex: Int? = null) : ActiveSheet
+    data class TaskForm(val taskId: String) : ActiveSheet
     data object AccountSettings : ActiveSheet
-    data object ResetConfirm : ActiveSheet
     data class UpdateAvailable(val update: AvailableUpdate) : ActiveSheet
 }
 
@@ -48,7 +46,6 @@ data class P3UiState(
     val calMode: CalendarViewMode = CalendarViewMode.MONTH,
     val taskFilter: TaskFilter = TaskFilter.ALL,
     val sched7d: Boolean = false,
-    val schedEditMode: Boolean = false,
     val currentYear: Int = LocalDate.now().year,
     val currentMonth: Int = LocalDate.now().monthValue,
     val selectedDate: LocalDate = LocalDate.now(),
@@ -107,36 +104,44 @@ class CalendarRepository(private val appContext: Context) {
 
     private fun startForegroundReminderLoop() {
         scope.launch {
+            delay(1_500L)
             while (true) {
-                delay(20_000L)
                 checkForegroundReminders()
+                delay(20_000L)
             }
         }
     }
 
     private fun checkForegroundReminders() {
         val snap = _ui.value
+        if (!snap.loaded) return
         val today = snap.today
         val now = LocalTime.now()
         val nowMin = now.hour * 60 + now.minute
         val iso = with(DateUtils) { today.toIsoKey() }
         val wd = DateUtils.weekdayIndex(today)
 
+        // 1) Eventos puntuales -> 1 hora antes y al iniciar (0 min)
+        val punctualThresholds = listOf(60, 0)
         snap.state.events[iso]?.agenda?.forEachIndexed { idx, item ->
             val diff = DateUtils.parseMinutes(item.time) - nowMin
-            if (diff == 60) {
-                val key = "ev|$iso|$idx|${item.time}|60"
+            if (diff in punctualThresholds) {
+                val key = "ev|$iso|$idx|${item.time}|$diff"
                 if (firedToastKeys.add(key)) {
-                    pushToast(ToastNotice(key, item.title, "${item.time} · ${item.sub}", "En 1 h", "cyan"))
+                    val label = if (diff == 0) "Ahora" else "En 1 h"
+                    val accent = if (diff == 0) "magenta" else "cyan"
+                    val subtitle = listOf(item.time, item.sub).filter { it.isNotBlank() }.joinToString(" · ")
+                    pushToast(ToastNotice(key, item.title, subtitle, label, accent))
                 }
             }
         }
 
+        // 2) Horario recurrente -> presencial (60, 30, 0) | virtual (60, 10, 0)
         snap.state.recurring
             .filter { DateUtils.isRecurringActiveOnDate(it, today, snap.state.settings) }
             .forEach { rec ->
                 val isVirtual = rec.modality == "virtual"
-                val thresholds = if (isVirtual) listOf(60, 10, 0) else listOf(60, 30)
+                val thresholds = if (isVirtual) listOf(60, 10, 0) else listOf(60, 30, 0)
                 rec.effectiveSlots().filter { it.weekday == wd }.forEach { slot ->
                     val diff = DateUtils.parseMinutes(slot.time) - nowMin
                     if (diff in thresholds) {
@@ -154,7 +159,8 @@ class CalendarRepository(private val appContext: Context) {
                                 else -> "cyan"
                             }
                             val range = if (!slot.endTime.isNullOrBlank()) "${slot.time}–${slot.endTime}" else slot.time
-                            pushToast(ToastNotice(key, rec.title, "$range · ${rec.sub}", label, accent))
+                            val subtitle = listOf(range, rec.sub).filter { it.isNotBlank() }.joinToString(" · ")
+                            pushToast(ToastNotice(key, rec.title, subtitle, label, accent))
                         }
                     }
                 }
@@ -289,7 +295,6 @@ class CalendarRepository(private val appContext: Context) {
     fun setCalMode(mode: CalendarViewMode) = _ui.update { it.copy(calMode = mode) }
     fun setTaskFilter(filter: TaskFilter) = _ui.update { it.copy(taskFilter = filter) }
     fun setSched7d(enabled: Boolean) = _ui.update { it.copy(sched7d = enabled) }
-    fun toggleSchedEditMode() = _ui.update { it.copy(schedEditMode = !it.schedEditMode) }
     fun openSheet(sheet: ActiveSheet) = _ui.update { it.copy(activeSheet = sheet) }
     fun closeSheet() = _ui.update { it.copy(activeSheet = null) }
 
@@ -403,25 +408,14 @@ class CalendarRepository(private val appContext: Context) {
         closeSheet()
     }
 
-    fun requestDeleteEvent(iso: String, idx: Int) {
-        val ev = _ui.value.state.events[iso] ?: return
-        val item = ev.agenda.getOrNull(idx) ?: return
-        val d = DateUtils.parseIsoDate(iso)
-        openSheet(
-            ActiveSheet.DeleteConfirm(
-                PendingDeleteTarget(iso, idx, item.title.ifBlank { ev.chip }, item.time, DateUtils.formatShortDate(d))
-            )
-        )
-    }
-
-    fun confirmDeleteEvent(target: PendingDeleteTarget) {
+    fun deleteEvent(iso: String, idx: Int) {
         persistAndSync { st ->
             val next = st.events.toMutableMap()
-            val ev = next[target.iso] ?: return@persistAndSync st
-            if (target.idx !in ev.agenda.indices) return@persistAndSync st
-            val trimmed = ev.agenda.toMutableList().apply { removeAt(target.idx) }
-            if (trimmed.isEmpty()) next.remove(target.iso)
-            else next[target.iso] = ev.copy(chip = trimmed.first().title, agenda = trimmed)
+            val ev = next[iso] ?: return@persistAndSync st
+            if (idx !in ev.agenda.indices) return@persistAndSync st
+            val trimmed = ev.agenda.toMutableList().apply { removeAt(idx) }
+            if (trimmed.isEmpty()) next.remove(iso)
+            else next[iso] = ev.copy(chip = trimmed.first().title, agenda = trimmed)
             st.copy(events = next)
         }
         closeSheet()
@@ -479,9 +473,7 @@ class CalendarRepository(private val appContext: Context) {
             st.copy(recurring = next)
         }
         _ui.update {
-            if (it.tab == NavTab.CALENDAR && it.calLayer == CalendarLayer.EVENTS) {
-                it.copy(calLayer = CalendarLayer.RECURRING)
-            } else it
+            if (it.tab == NavTab.CALENDAR) it.copy(tab = NavTab.SCHEDULE) else it
         }
         closeSheet()
     }
@@ -491,17 +483,44 @@ class CalendarRepository(private val appContext: Context) {
     }
 
     // CRUD: Subjects
-    fun saveSubject(editIdx: Int?, code: String, name: String, prof: String, type: String, schedule: String) {
+    fun saveSubject(
+        editIdx: Int?,
+        code: String,
+        name: String,
+        prof: String,
+        type: String,
+        schedule: String,
+        progress: Int? = null,
+    ) {
         val cleanCode = code.trim().uppercase()
         val cleanName = name.trim()
         if (cleanCode.isEmpty() || cleanName.isEmpty()) return
-        val slots = schedule.split(",").map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("POR DEFINIR") }
+        val slots = schedule.split(",").map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("Por definir") }
+        val cleanProgress = progress?.coerceIn(0, 100)
         persistAndSync { st ->
             val next = st.subjects.toMutableList()
             if (editIdx != null && editIdx in next.indices) {
-                next[editIdx] = next[editIdx].copy(code = cleanCode, name = cleanName, prof = prof.trim(), type = type, slots = slots)
+                next[editIdx] = next[editIdx].copy(
+                    code = cleanCode,
+                    name = cleanName,
+                    prof = prof.trim().ifBlank { "Por asignar" },
+                    type = type,
+                    slots = slots,
+                    progress = cleanProgress ?: next[editIdx].progress,
+                )
             } else {
-                next.add(Subject("sub-${System.currentTimeMillis()}", cleanCode, cleanName, prof.trim().ifBlank { "Por asignar" }, type, slots, "Sin evaluaciones", 28))
+                next.add(
+                    Subject(
+                        id = "sub-${System.currentTimeMillis()}",
+                        code = cleanCode,
+                        name = cleanName,
+                        prof = prof.trim().ifBlank { "Por asignar" },
+                        type = type,
+                        slots = slots,
+                        next = "Sin evaluaciones",
+                        progress = cleanProgress ?: 0,
+                    )
+                )
             }
             st.copy(subjects = next)
         }
@@ -510,6 +529,7 @@ class CalendarRepository(private val appContext: Context) {
 
     fun deleteSubject(idx: Int) {
         persistAndSync { st -> st.copy(subjects = st.subjects.filterIndexed { i, _ -> i != idx }) }
+        closeSheet()
     }
 
     // CRUD: Tasks
@@ -519,12 +539,32 @@ class CalendarRepository(private val appContext: Context) {
             id = "t-${System.currentTimeMillis()}",
             title = title.trim(),
             subject = subject.ifBlank { "General" },
-            sub = "Tarea académica",
+            sub = "Entrega",
             type = type,
             kind = kind,
-            due = due.trim().ifBlank { "Próximo" },
+            due = due.trim().ifBlank { "Sin fecha" },
         )
         persistAndSync { st -> st.copy(tasks = listOf(task) + st.tasks) }
+    }
+
+    fun updateTask(id: String, title: String, subject: String, due: String, urgent: Boolean) {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return
+        persistAndSync { st ->
+            st.copy(
+                tasks = st.tasks.map { t ->
+                    if (t.id == id) {
+                        t.copy(
+                            title = cleanTitle,
+                            subject = subject.ifBlank { t.subject },
+                            due = due.trim().ifBlank { "Sin fecha" },
+                            urgent = urgent,
+                        )
+                    } else t
+                }
+            )
+        }
+        closeSheet()
     }
 
     fun toggleTask(id: String) {
@@ -535,6 +575,7 @@ class CalendarRepository(private val appContext: Context) {
 
     fun deleteTask(id: String) {
         persistAndSync { st -> st.copy(tasks = st.tasks.filterNot { it.id == id }) }
+        closeSheet()
     }
 
     // Settings & Utilities
