@@ -1,13 +1,11 @@
 // Creado: 2026-12-19 00:27
 package com.p3calendar.app.ui.screens
 
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,28 +26,26 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.p3calendar.app.data.ActiveSheet
@@ -63,8 +59,6 @@ import com.p3calendar.app.ui.theme.P3Colors
 import com.p3calendar.app.ui.theme.P3TriangleShape
 import com.p3calendar.app.ui.theme.SlantShape
 import com.p3calendar.app.util.DateUtils
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -91,11 +85,13 @@ fun CalendarScreen(
     ui: P3UiState,
     repo: CalendarRepository,
 ) {
-    val haptic = LocalHapticFeedback.current
+    // Rule #10: Unified skeleton matching exact 6x7 grid + agenda geometry (zero empty-state flash)
+    if (!ui.loaded) {
+        CalendarLoadingSkeleton()
+        return
+    }
+
     val scope = rememberCoroutineScope()
-    var holdingDate by remember { mutableStateOf<LocalDate?>(null) }
-    var holdProgress by remember { mutableFloatStateOf(0f) }
-    var holdJob by remember { mutableStateOf<Job?>(null) }
 
     val monthPagerState = rememberPagerState(
         initialPage = monthPageFor(ui.currentYear, ui.currentMonth),
@@ -105,14 +101,6 @@ fun CalendarScreen(
         initialPage = weekPageFor(ui.selectedDate),
         pageCount = { PAGER_COUNT },
     )
-
-    LaunchedEffect(monthPagerState.isScrollInProgress, weekPagerState.isScrollInProgress) {
-        if (monthPagerState.isScrollInProgress || weekPagerState.isScrollInProgress) {
-            holdJob?.cancel()
-            holdingDate = null
-            holdProgress = 0f
-        }
-    }
 
     LaunchedEffect(monthPagerState.settledPage, ui.calMode) {
         if (ui.calMode != CalendarViewMode.MONTH) return@LaunchedEffect
@@ -156,30 +144,26 @@ fun CalendarScreen(
         label = "triScale",
     )
 
-    val displayYm = if (ui.calMode == CalendarViewMode.MONTH) {
-        MONTH_EPOCH.plusMonths((monthPagerState.currentPage - PAGER_ORIGIN).toLong())
-    } else {
-        YearMonth.of(ui.currentYear, ui.currentMonth)
-    }
-
-    val agenda = remember(ui.selectedDate, ui.calLayer, ui.state) {
-        repo.resolveEntriesForDate(ui.selectedDate, ui.calLayer)
+    val agenda = remember(ui.selectedDate, ui.state) {
+        repo.resolveEntriesForDate(ui.selectedDate, CalendarLayer.EVENTS)
     }
 
     val upcomingNext = remember(ui.selectedDate, ui.state.events) {
-        ui.state.events.entries
+        val after = ui.state.events.entries
             .mapNotNull { (iso, ev) ->
                 val d = runCatching { LocalDate.parse(iso) }.getOrNull() ?: return@mapNotNull null
                 if (d.isAfter(ui.selectedDate)) d to ev else null
             }
-            .minByOrNull { it.first }
+            .sortedBy { it.first }
+        after.firstOrNull { it.second.milestone } ?: after.firstOrNull()
     }
 
     val semStart = remember(ui.state.settings.semesterStart) {
         DateUtils.parseIsoDate(ui.state.settings.semesterStart)
     }
-    val semWeek = DateUtils.semesterWeekNumber(ui.today, semStart).coerceIn(1, ui.state.settings.totalWeeks)
-    val semPct = ((semWeek.toFloat() / ui.state.settings.totalWeeks.coerceAtLeast(1)) * 100f).toInt().coerceIn(0, 100)
+    val totalWeeks = ui.state.settings.totalWeeks.coerceIn(8, 26)
+    val semWeek = DateUtils.semesterWeekNumber(ui.today, semStart).coerceIn(1, totalWeeks)
+    val semPct = ((semWeek.toFloat() / totalWeeks) * 100f).toInt().coerceIn(0, 100)
 
     Column(
         modifier = Modifier
@@ -188,7 +172,7 @@ fun CalendarScreen(
             .padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Rail: Layer switcher + Mes/Sem + Edit CTA
+        // Single clean action rail (Rules #2, #5, #9): ‹ Hoy › | Mes Sem | + Nuevo
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -197,89 +181,8 @@ fun CalendarScreen(
             Row(
                 modifier = Modifier
                     .background(P3Colors.GlassDark)
-                    .border(1.dp, Color(0x38FFFFFF))
-            ) {
-                listOf(
-                    CalendarLayer.EVENTS to "Eventos",
-                    CalendarLayer.RECURRING to "Horario ${ui.state.recurring.count { it.enabled }}",
-                    CalendarLayer.ALL to "Todo",
-                ).forEach { (layer, label) ->
-                    val active = ui.calLayer == layer
-                    Box(
-                        modifier = Modifier
-                            .background(if (active) P3Colors.Magenta else Color.Transparent)
-                            .clickable { repo.setCalLayer(layer) }
-                            .padding(horizontal = 7.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = label.uppercase(),
-                            color = if (active) P3Colors.White else P3Colors.TextMuted,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Black,
-                            fontStyle = FontStyle.Italic,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .border(1.dp, Color(0x33FFFFFF)),
                 verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .background(P3Colors.GlassDark)
-                        .border(1.dp, Color(0x38FFFFFF))
-                ) {
-                    listOf(CalendarViewMode.MONTH to "Mes", CalendarViewMode.WEEK to "Sem").forEach { (mode, lbl) ->
-                        val active = ui.calMode == mode
-                        Box(
-                            modifier = Modifier
-                                .background(if (active) P3Colors.Cyan else Color.Transparent)
-                                .clickable { repo.setCalMode(mode) }
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = lbl.uppercase(),
-                                color = if (active) P3Colors.Navy else P3Colors.TextMuted,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Black,
-                                fontStyle = FontStyle.Italic,
-                            )
-                        }
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .background(P3Colors.Yellow, SlantShape(5.dp))
-                        .clickable { repo.openSheet(ActiveSheet.Manager(null)) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Text("✎", color = P3Colors.Navy, fontSize = 12.sp, fontWeight = FontWeight.Black)
-                }
-            }
-        }
-
-        // Month/Week navigation bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "${Defaults.MONTH_NAMES[displayYm.monthValue - 1]} · ${displayYm.year}",
-                color = P3Colors.White,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.ExtraBold,
-                fontStyle = FontStyle.Italic,
-                letterSpacing = 0.8.sp,
-            )
-            Row(
-                modifier = Modifier
-                    .background(P3Colors.GlassDark)
-                    .border(1.dp, Color(0x33FFFFFF))
             ) {
                 Text(
                     text = "‹",
@@ -295,17 +198,19 @@ fun CalendarScreen(
                                 }
                             }
                         }
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                 )
+                Box(Modifier.width(1.dp).height(18.dp).background(Color(0x28FFFFFF)))
                 Text(
                     text = "Hoy",
-                    color = P3Colors.Cyan,
+                    color = P3Colors.White,
                     fontSize = 11.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .clickable { repo.goToday() }
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                        .padding(horizontal = 9.dp, vertical = 6.dp),
                 )
+                Box(Modifier.width(1.dp).height(18.dp).background(Color(0x28FFFFFF)))
                 Text(
                     text = "›",
                     color = P3Colors.White,
@@ -320,13 +225,56 @@ fun CalendarScreen(
                                 }
                             }
                         }
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                 )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .background(P3Colors.GlassDark)
+                        .border(1.dp, Color(0x33FFFFFF)),
+                ) {
+                    listOf(CalendarViewMode.MONTH to "Mes", CalendarViewMode.WEEK to "Sem").forEach { (mode, lbl) ->
+                        val active = ui.calMode == mode
+                        Box(
+                            modifier = Modifier
+                                .background(if (active) P3Colors.Cyan else Color.Transparent)
+                                .clickable { repo.setCalMode(mode) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = lbl,
+                                color = if (active) P3Colors.Navy else P3Colors.White.copy(alpha = 0.9f),
+                                fontSize = 11.5.sp,
+                                fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .background(P3Colors.Cyan, ChamferShape(6.dp))
+                        .clickable {
+                            repo.openSheet(
+                                ActiveSheet.EventForm(
+                                    initialRecurring = false,
+                                    prefillDate = ui.selectedDate,
+                                )
+                            )
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text("+ Evento", color = P3Colors.Navy, fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold)
+                }
             }
         }
 
         if (ui.calMode == CalendarViewMode.MONTH) {
-            // Weekday header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -358,7 +306,7 @@ fun CalendarScreen(
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x38FFFFFF)))
 
-            // Smooth horizontally sliding 5/6 week month pages
+            // Fixed 6-row month pager -> 0dp shift when swiping between months (Rule #7)
             HorizontalPager(
                 state = monthPagerState,
                 beyondViewportPageCount = 1,
@@ -369,177 +317,148 @@ fun CalendarScreen(
                 val pageWeeks = remember(pageYm, ui.today, ui.state.settings) {
                     DateUtils.buildMonthWeeks(pageYm.year, pageYm.monthValue, ui.today, ui.state.settings)
                 }
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    pageWeeks.forEach { row ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(28.dp)
-                            .padding(top = 8.dp)
-                            .background(if (row.hasToday) P3Colors.Cyan.copy(alpha = 0.16f) else Color.Transparent),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = row.semLabel,
-                            color = if (row.hasToday) P3Colors.Cyan else P3Colors.TextMuted.copy(alpha = 0.76f),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontStyle = FontStyle.Italic,
-                        )
-                    }
-
-                    row.days.forEach { cell ->
-                        val isSelected = !cell.isOutside && cell.date == ui.selectedDate
-                        val dayIso = with(DateUtils) { cell.date.toIsoKey() }
-                        val isMilestone = !cell.isOutside && (ui.state.events[dayIso]?.milestone == true)
-                        val dayEntries = if (!cell.isOutside) repo.resolveEntriesForDate(cell.date, ui.calLayer) else emptyList()
-                        val isHoldingThis = holdingDate == cell.date
-
-                        Column(
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    pageWeeks.forEachIndexed { rowIdx, row ->
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .padding(top = 2.dp)
-                                .pointerInput(cell.date, cell.isOutside) {
-                                    if (cell.isOutside) return@pointerInput
-                                    detectTapGestures(
-                                        onTap = { repo.selectDate(cell.date) },
-                                        onDoubleTap = {
-                                            repo.selectDate(cell.date)
-                                            repo.openSheet(
-                                                ActiveSheet.EventForm(
-                                                    initialRecurring = ui.calLayer == CalendarLayer.RECURRING,
-                                                    prefillDate = cell.date,
-                                                )
-                                            )
-                                        },
-                                        onPress = {
-                                            holdJob?.cancel()
-                                            holdingDate = cell.date
-                                            holdProgress = 0f
-                                            holdJob = scope.launch {
-                                                val steps = 20
-                                                repeat(steps) { i ->
-                                                    delay(29L)
-                                                    holdProgress = (i + 1f) / steps
-                                                }
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                holdingDate = null
-                                                holdProgress = 0f
-                                                repo.selectDate(cell.date)
-                                                repo.openSheet(ActiveSheet.Manager(cell.date))
-                                            }
-                                            tryAwaitRelease()
-                                            if (holdJob?.isActive == true) {
-                                                holdJob?.cancel()
-                                                holdingDate = null
-                                                holdProgress = 0f
-                                            }
-                                        },
-                                    )
-                                },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                .fillMaxWidth()
+                                .height(50.dp),
+                            verticalAlignment = Alignment.Top,
                         ) {
                             Box(
-                                modifier = Modifier.size(34.dp),
+                                modifier = Modifier
+                                    .width(28.dp)
+                                    .padding(top = 8.dp)
+                                    .alpha(if (row.allOutside) 0.36f else 1f)
+                                    .background(if (row.hasToday) P3Colors.Cyan.copy(alpha = 0.14f) else Color.Transparent),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                if (isSelected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(width = 42.dp, height = 30.dp)
-                                            .graphicsLayer {
-                                                scaleX = triScale
-                                                scaleY = triScale
-                                                rotationZ = -3f
-                                            }
-                                            .background(P3Colors.Magenta, P3TriangleShape())
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            when {
-                                                cell.isToday -> P3Colors.Cyan.copy(alpha = 0.25f)
-                                                isMilestone -> P3Colors.Gold.copy(alpha = 0.2f)
-                                                else -> Color.Transparent
-                                            }
-                                        )
-                                        .then(
-                                            when {
-                                                cell.isToday -> Modifier.border(2.dp, P3Colors.Cyan, CircleShape)
-                                                isMilestone -> Modifier.border(1.8.dp, P3Colors.Gold, CircleShape)
-                                                else -> Modifier
-                                            }
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "${cell.date.dayOfMonth}",
-                                        color = when {
-                                            cell.isOutside -> Color.White.copy(alpha = 0.3f)
-                                            isSelected -> P3Colors.White
-                                            cell.colIdx == 5 -> P3Colors.SatCyan
-                                            cell.colIdx == 6 -> P3Colors.SunCoral
-                                            else -> P3Colors.White
-                                        },
-                                        fontSize = 14.sp,
-                                        fontWeight = if (cell.isOutside) FontWeight.Medium else FontWeight.ExtraBold,
-                                        fontStyle = FontStyle.Italic,
-                                    )
-                                }
-                                if (isHoldingThis && holdProgress > 0f) {
-                                    Canvas(modifier = Modifier.size(34.dp)) {
-                                        drawArc(
-                                            color = P3Colors.Yellow,
-                                            startAngle = -90f,
-                                            sweepAngle = holdProgress * 360f,
-                                            useCenter = false,
-                                            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
-                                        )
-                                    }
-                                }
+                                Text(
+                                    text = row.semLabel,
+                                    color = if (row.hasToday) P3Colors.Cyan else P3Colors.TextMuted.copy(alpha = 0.78f),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontStyle = FontStyle.Italic,
+                                )
                             }
 
-                            if (dayEntries.isNotEmpty()) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                            row.days.forEach { cell ->
+                                val isSelected = !cell.isOutside && cell.date == ui.selectedDate
+                                val dayIso = with(DateUtils) { cell.date.toIsoKey() }
+                                val dayEv = if (!cell.isOutside) ui.state.events[dayIso] else null
+                                val isMilestone = dayEv?.milestone == true
+                                val eventCount = dayEv?.agenda?.size ?: 0
+
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(top = 2.dp)
+                                        .pointerInput(cell.date, cell.isOutside) {
+                                            if (cell.isOutside) return@pointerInput
+                                            detectTapGestures(
+                                                onTap = { repo.selectDate(cell.date) },
+                                                onDoubleTap = {
+                                                    repo.selectDate(cell.date)
+                                                    repo.openSheet(
+                                                        ActiveSheet.EventForm(
+                                                            initialRecurring = false,
+                                                            prefillDate = cell.date,
+                                                        )
+                                                    )
+                                                },
+                                                onLongPress = {
+                                                    repo.selectDate(cell.date)
+                                                    repo.openSheet(
+                                                        ActiveSheet.EventForm(
+                                                            initialRecurring = false,
+                                                            prefillDate = cell.date,
+                                                        )
+                                                    )
+                                                },
+                                            )
+                                        },
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
-                                    dayEntries.take(3).forEach { e ->
+                                    Box(
+                                        modifier = Modifier.size(32.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (isSelected) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(width = 40.dp, height = 28.dp)
+                                                    .graphicsLayer {
+                                                        scaleX = triScale
+                                                        scaleY = triScale
+                                                        rotationZ = -3f
+                                                    }
+                                                    .background(P3Colors.Magenta, P3TriangleShape())
+                                            )
+                                        }
                                         Box(
                                             modifier = Modifier
-                                                .size(width = 10.dp, height = 4.dp)
+                                                .size(28.dp)
+                                                .clip(CircleShape)
                                                 .background(
-                                                    color = P3Colors.accent(e.type),
-                                                    shape = if (e.isRecurring) CircleShape else androidx.compose.ui.graphics.RectangleShape,
+                                                    when {
+                                                        cell.isToday && !cell.isOutside -> P3Colors.Cyan.copy(alpha = 0.24f)
+                                                        isMilestone -> P3Colors.Gold.copy(alpha = 0.18f)
+                                                        else -> Color.Transparent
+                                                    }
                                                 )
-                                        )
+                                                .then(
+                                                    when {
+                                                        cell.isToday && !cell.isOutside -> Modifier.border(2.dp, P3Colors.Cyan, CircleShape)
+                                                        isMilestone -> Modifier.border(1.8.dp, P3Colors.Gold, CircleShape)
+                                                        else -> Modifier
+                                                    }
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = "${cell.date.dayOfMonth}",
+                                                color = when {
+                                                    cell.isOutside -> Color.White.copy(alpha = 0.3f)
+                                                    isSelected -> P3Colors.White
+                                                    cell.colIdx == 5 -> P3Colors.SatCyan
+                                                    cell.colIdx == 6 -> P3Colors.SunCoral
+                                                    else -> P3Colors.White
+                                                },
+                                                fontSize = 14.sp,
+                                                fontWeight = if (cell.isOutside) FontWeight.Medium else FontWeight.ExtraBold,
+                                                fontStyle = FontStyle.Italic,
+                                            )
+                                        }
                                     }
-                                    if (dayEntries.size > 3) {
-                                        Text("+${dayEntries.size - 3}", color = P3Colors.Cyan, fontSize = 7.sp, fontWeight = FontWeight.Black)
+
+                                    // Clean uniform event dots (gold for milestone exception, cyan otherwise)
+                                    if (eventCount > 0) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            val dotCount = eventCount.coerceAtMost(3)
+                                            repeat(dotCount) { idx ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(5.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (isMilestone && idx == 0) P3Colors.Gold else P3Colors.Cyan)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
+                        if (rowIdx < pageWeeks.lastIndex) {
+                            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x1CFFFFFF)))
+                        }
                     }
-                }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x1CFFFFFF)))
-            }
                 }
             }
         } else {
-            // Smooth horizontally sliding Week mode strip
             HorizontalPager(
                 state = weekPagerState,
                 beyondViewportPageCount = 1,
@@ -549,72 +468,87 @@ fun CalendarScreen(
                 val monday = WEEK_EPOCH_MONDAY.plusWeeks((page - PAGER_ORIGIN).toLong())
                 val weekDates = remember(monday) { (0..6).map { monday.plusDays(it.toLong()) } }
                 Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(P3Colors.GlassDark)
-                    .padding(vertical = 8.dp, horizontal = 4.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                weekDates.forEachIndexed { idx, d ->
-                    val isToday = d == ui.today
-                    val isSel = d == ui.selectedDate
-                    val count = repo.resolveEntriesForDate(d, ui.calLayer).size
-                    Column(
-                        modifier = Modifier
-                            .clickable { repo.selectDate(d) }
-                            .padding(horizontal = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        Text(
-                            Defaults.WEEKDAYS_ABBR[idx],
-                            color = when (idx) {
-                                5 -> P3Colors.SatCyan
-                                6 -> P3Colors.SunCoral
-                                else -> P3Colors.TextMuted
-                            },
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                        )
-                        Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(P3Colors.GlassDark)
+                        .border(1.dp, Color(0x22FFFFFF))
+                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    weekDates.forEachIndexed { idx, d ->
+                        val isToday = d == ui.today
+                        val isSel = d == ui.selectedDate
+                        val dayEv = ui.state.events[with(DateUtils) { d.toIsoKey() }]
+                        val count = dayEv?.agenda?.size ?: 0
+                        Column(
                             modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when {
-                                        isSel -> P3Colors.Magenta
-                                        isToday -> P3Colors.Cyan.copy(alpha = 0.24f)
-                                        else -> Color.Transparent
-                                    }
-                                )
-                                .then(if (isToday) Modifier.border(2.dp, P3Colors.Cyan, CircleShape) else Modifier),
-                            contentAlignment = Alignment.Center,
+                                .clickable { repo.selectDate(d) }
+                                .padding(horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            Text("${d.dayOfMonth}", color = P3Colors.White, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, fontStyle = FontStyle.Italic)
+                            Text(
+                                Defaults.WEEKDAYS_ABBR[idx],
+                                color = when (idx) {
+                                    5 -> P3Colors.SatCyan
+                                    6 -> P3Colors.SunCoral
+                                    else -> P3Colors.TextMuted
+                                },
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            isSel -> P3Colors.Magenta
+                                            isToday -> P3Colors.Cyan.copy(alpha = 0.24f)
+                                            else -> Color.Transparent
+                                        }
+                                    )
+                                    .then(if (isToday) Modifier.border(2.dp, P3Colors.Cyan, CircleShape) else Modifier),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "${d.dayOfMonth}",
+                                    color = P3Colors.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontStyle = FontStyle.Italic,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            dayEv?.milestone == true -> P3Colors.Gold
+                                            count > 0 -> P3Colors.Cyan
+                                            else -> Color.Transparent
+                                        }
+                                    )
+                            )
                         }
-                        Box(
-                            modifier = Modifier
-                                .size(5.dp)
-                                .clip(CircleShape)
-                                .background(if (count > 0) P3Colors.Cyan else Color.Transparent)
-                        )
                     }
                 }
             }
-            }
         }
 
-        // Integrated agenda panel ("Tu agenda")
+        // Integrated Agenda surface (Rules #1, #4, #6, #8)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(P3Colors.GlassDark.copy(alpha = 0.72f))
-                .border(1.dp, P3Colors.Cyan.copy(alpha = 0.35f))
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .clip(ChamferShape(10.dp))
+                .background(P3Colors.GlassDark.copy(alpha = 0.78f), ChamferShape(10.dp))
+                .border(1.dp, Color(0x22FFFFFF), ChamferShape(10.dp)),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -625,7 +559,7 @@ fun CalendarScreen(
                     Text(
                         text = "${ui.selectedDate.dayOfMonth}",
                         color = P3Colors.White,
-                        fontSize = 36.sp,
+                        fontSize = 34.sp,
                         fontWeight = FontWeight.Black,
                         fontStyle = FontStyle.Italic,
                     )
@@ -633,185 +567,307 @@ fun CalendarScreen(
                         Text(
                             text = Defaults.WEEKDAYS_FULL[DateUtils.weekdayIndex(ui.selectedDate)],
                             color = P3Colors.White,
-                            fontSize = 17.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Black,
                             fontStyle = FontStyle.Italic,
                         )
                         Text(
-                            text = if (agenda.isEmpty()) "Día libre" else "${agenda.size} ${if (agenda.size == 1) "actividad" else "actividades"}",
-                            color = P3Colors.Cyan,
+                            text = if (agenda.isEmpty()) "Día libre" else "${agenda.size} ${if (agenda.size == 1) "evento" else "eventos"}",
+                            color = if (agenda.isEmpty()) P3Colors.TextMuted else P3Colors.Cyan,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .background(P3Colors.Cyan, ChamferShape(6.dp))
-                        .clickable {
-                            repo.openSheet(
-                                ActiveSheet.EventForm(
-                                    initialRecurring = ui.calLayer == CalendarLayer.RECURRING,
-                                    prefillDate = ui.selectedDate,
+                if (agenda.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .border(1.dp, P3Colors.Cyan.copy(alpha = 0.55f), SlantShape(5.dp))
+                            .background(Color(0x99040E3A), SlantShape(5.dp))
+                            .clickable {
+                                repo.openSheet(
+                                    ActiveSheet.EventForm(
+                                        initialRecurring = false,
+                                        prefillDate = ui.selectedDate,
+                                    )
                                 )
-                            )
-                        }
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
-                ) {
-                    Text("+ Añadir", color = P3Colors.Navy, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                            }
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            "+ Agendar el ${DateUtils.formatShortDate(ui.selectedDate)}",
+                            color = P3Colors.Cyan,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
             }
 
-            if (agenda.isEmpty()) {
-                Text(
-                    "Sin actividades programadas para este día.",
-                    color = P3Colors.TextMuted.copy(alpha = 0.8f),
-                    fontSize = 12.sp,
-                    fontStyle = FontStyle.Italic,
-                )
-            } else {
+            if (agenda.isNotEmpty()) {
                 val nowHour = LocalTime.now().hour
                 val isTodaySelected = ui.selectedDate == ui.today
+
                 agenda.forEach { entry ->
                     val isNowHour = isTodaySelected && (DateUtils.parseMinutes(entry.time) / 60 == nowHour)
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x1EFFFFFF)))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0x8803113C))
                             .clickable {
-                                if (entry.isRecurring && entry.recurringId != null) {
-                                    repo.openSheet(ActiveSheet.EventForm(editingRecurringId = entry.recurringId, initialRecurring = true))
-                                } else if (entry.eventIso != null && entry.eventIdx != null) {
-                                    repo.openSheet(ActiveSheet.EventForm(editingEventIso = entry.eventIso, editingEventIdx = entry.eventIdx))
+                                if (entry.eventIso != null && entry.eventIdx != null) {
+                                    repo.openSheet(
+                                        ActiveSheet.EventForm(
+                                            editingEventIso = entry.eventIso,
+                                            editingEventIdx = entry.eventIdx,
+                                        )
+                                    )
                                 }
                             }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(9.dp)
+                                .size(8.dp)
                                 .clip(CircleShape)
-                                .background(if (isNowHour) P3Colors.Yellow else P3Colors.accent(entry.type))
+                                .background(if (isNowHour) P3Colors.Yellow else P3Colors.Cyan)
                         )
                         Text(
                             text = entry.time,
                             color = if (isNowHour) P3Colors.Yellow else P3Colors.Cyan,
-                            fontSize = 12.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             modifier = Modifier.width(42.dp),
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = entry.title,
-                                    color = if (isNowHour) P3Colors.Yellow else P3Colors.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                )
-                                if (entry.isRecurring) {
-                                    val isVirt = entry.modality == "virtual"
-                                    Box(
-                                        modifier = Modifier
-                                            .background(if (isVirt) P3Colors.Magenta.copy(alpha = 0.28f) else P3Colors.Yellow.copy(alpha = 0.22f))
-                                            .padding(horizontal = 4.dp, vertical = 1.dp)
-                                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = entry.title,
+                                color = if (isNowHour) P3Colors.Yellow else P3Colors.White,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (isNowHour || entry.sub.isNotBlank()) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (isNowHour) {
+                                        Box(
+                                            modifier = Modifier
+                                                .background(P3Colors.Yellow.copy(alpha = 0.22f), SlantShape(3.dp))
+                                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                                        ) {
+                                            Text(
+                                                "EN CURSO",
+                                                color = P3Colors.Yellow,
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.Black,
+                                            )
+                                        }
+                                    }
+                                    if (entry.sub.isNotBlank()) {
                                         Text(
-                                            if (isVirt) "VIRT" else "PRES",
-                                            color = if (isVirt) Color(0xFFFFB0EF) else P3Colors.Yellow,
-                                            fontSize = 8.sp,
-                                            fontWeight = FontWeight.ExtraBold,
+                                            text = entry.sub,
+                                            color = P3Colors.TextMuted.copy(alpha = 0.85f),
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
                             }
-                            if (entry.sub.isNotBlank()) {
-                                Text(entry.sub, color = P3Colors.TextMuted.copy(alpha = 0.8f), fontSize = 11.sp)
-                            }
                         }
-                        Text(
-                            text = "✕",
-                            color = P3Colors.CrimsonSoft,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clickable {
-                                    if (entry.isRecurring && entry.recurringId != null) {
-                                        repo.deleteRecurring(entry.recurringId)
-                                    } else if (entry.eventIso != null && entry.eventIdx != null) {
-                                        repo.requestDeleteEvent(entry.eventIso, entry.eventIdx)
-                                    }
-                                }
-                                .padding(4.dp),
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = P3Colors.TextMuted.copy(alpha = 0.65f),
+                            modifier = Modifier.size(18.dp),
                         )
                     }
-                }
-            }
-
-            // Milestone + Semester strip
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xDA030C30), ChamferShape(6.dp))
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                if (upcomingNext != null) {
-                    val diff = ChronoUnit.DAYS.between(ui.selectedDate, upcomingNext.first).coerceAtLeast(0)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "${"%02d".format(diff)} ${if (diff == 1L) "DÍA" else "DÍAS"}",
-                            color = P3Colors.Gold,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Black,
-                            fontStyle = FontStyle.Italic,
-                        )
-                        Text(
-                            text = "${upcomingNext.second.chip} · ${DateUtils.formatShortDate(upcomingNext.first)}",
-                            color = P3Colors.White,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        "${ui.state.settings.semesterName} · S$semWeek/${ui.state.settings.totalWeeks}",
-                        color = P3Colors.TextMuted,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(5.dp)
-                            .background(Color(0x30FFFFFF), SlantShape(3.dp))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(semPct / 100f)
-                                .height(5.dp)
-                                .background(P3Colors.Cyan, SlantShape(3.dp))
-                        )
-                    }
-                    Text("$semPct%", color = P3Colors.Cyan, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
                 }
             }
         }
 
+        // Full-row clickable Milestone + Semester strip (Rule #1: top gold accent, zero left stripe)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(ChamferShape(10.dp))
+                .background(Color(0xD8040E3A), ChamferShape(10.dp))
+                .border(1.dp, Color(0x28FFFFFF), ChamferShape(10.dp)),
+        ) {
+            if (upcomingNext != null) {
+                val diff = ChronoUnit.DAYS.between(ui.selectedDate, upcomingNext.first).coerceAtLeast(0)
+                val shortMeta = upcomingNext.second.meta
+                    .split("·")
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .take(2)
+                    .joinToString(" · ")
+                    .ifBlank { DateUtils.formatShortDate(upcomingNext.first) }
+
+                Box(Modifier.fillMaxWidth().height(2.dp).background(P3Colors.Gold))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { repo.jumpToDate(upcomingNext.first) }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "%02d".format(diff),
+                        color = P3Colors.White,
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.Black,
+                        fontStyle = FontStyle.Italic,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (diff == 1L) "DÍA RESTANTE" else "DÍAS RESTANTES",
+                            color = P3Colors.Gold,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.8.sp,
+                        )
+                        Text(
+                            text = upcomingNext.second.chip,
+                            color = P3Colors.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = shortMeta,
+                            color = P3Colors.TextMuted.copy(alpha = 0.82f),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = P3Colors.Gold.copy(alpha = 0.8f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x1CFFFFFF)))
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Semana $semWeek de $totalWeeks",
+                    color = P3Colors.TextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(6.dp)
+                        .background(Color(0x28FFFFFF), SlantShape(3.dp)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(semPct / 100f)
+                            .height(6.dp)
+                            .background(P3Colors.Cyan, SlantShape(3.dp)),
+                    )
+                }
+                Text(
+                    text = "$semPct%",
+                    color = P3Colors.Cyan,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Black,
+                    fontStyle = FontStyle.Italic,
+                )
+            }
+        }
+
         Spacer(Modifier.height(10.dp))
+    }
+}
+
+@Composable
+private fun CalendarLoadingSkeleton() {
+    val shimmer = rememberInfiniteTransition(label = "calSkel")
+    val alpha by shimmer.animateFloat(
+        initialValue = 0.32f,
+        targetValue = 0.72f,
+        animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
+        label = "skelAlpha",
+    )
+    val barColor = Color.White.copy(alpha = 0.18f * alpha / 0.72f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Box(Modifier.size(width = 110.dp, height = 30.dp).background(barColor))
+            Box(Modifier.size(width = 148.dp, height = 30.dp).background(barColor))
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            repeat(6) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(width = 20.dp, height = 12.dp).background(barColor))
+                    repeat(7) {
+                        Box(Modifier.size(22.dp).clip(CircleShape).background(barColor))
+                    }
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(ChamferShape(10.dp))
+                .background(P3Colors.GlassDark.copy(alpha = 0.65f), ChamferShape(10.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(width = 40.dp, height = 34.dp).background(barColor))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(width = 96.dp, height = 14.dp).background(barColor))
+                    Box(Modifier.size(width = 64.dp, height = 10.dp).background(barColor))
+                }
+            }
+            repeat(2) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(width = 38.dp, height = 12.dp).background(barColor))
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.weight(1f)) {
+                        Box(Modifier.fillMaxWidth(0.7f).height(13.dp).background(barColor))
+                        Box(Modifier.fillMaxWidth(0.45f).height(10.dp).background(barColor))
+                    }
+                }
+            }
+        }
     }
 }

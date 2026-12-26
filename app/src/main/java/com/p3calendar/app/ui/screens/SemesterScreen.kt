@@ -7,32 +7,37 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.p3calendar.app.data.ActiveSheet
 import com.p3calendar.app.data.CalendarRepository
 import com.p3calendar.app.data.Defaults
 import com.p3calendar.app.data.P3UiState
+import com.p3calendar.app.ui.theme.ChamferShape
 import com.p3calendar.app.ui.theme.P3Colors
 import com.p3calendar.app.ui.theme.SlantShape
 import com.p3calendar.app.util.DateUtils
@@ -61,6 +66,10 @@ fun SemesterScreen(
             .sortedBy { it.first }
     }
 
+    val nextUpcomingDate = remember(milestones) {
+        milestones.firstOrNull { it.third >= 0 }?.first
+    }
+
     val hitoWeeks = remember(milestones, semStart) {
         milestones.map { DateUtils.semesterWeekNumber(it.first, semStart) }.toSet()
     }
@@ -74,64 +83,77 @@ fun SemesterScreen(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                "${DateUtils.formatShortDate(semStart)} ${semStart.year} — ${DateUtils.formatShortDate(semEnd)} ${semEnd.year}",
-                color = P3Colors.TextMuted,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
             Box(
                 modifier = Modifier
-                    .background(P3Colors.Yellow, SlantShape(5.dp))
+                    .border(1.dp, P3Colors.Cyan.copy(alpha = 0.55f), SlantShape(6.dp))
+                    .background(Color(0xA6040F3A), SlantShape(6.dp))
                     .clickable { repo.openSheet(ActiveSheet.AccountSettings) }
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
             ) {
-                Text("Configurar", color = P3Colors.Navy, fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold)
+                Text("Configuración", color = P3Colors.Cyan, fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold)
             }
         }
 
-        // 3 KPIs
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            KpiCard(
-                label = "SEMANA",
-                value = "S$currentWk",
-                suffix = "/$totalWeeks",
-                note = "$pct% completado",
-                accent = P3Colors.Magenta,
-                modifier = Modifier.weight(1f),
-            )
-            KpiCard(
-                label = "CARGA",
-                value = "%02d".format(ui.state.subjects.size),
-                suffix = "CUR",
-                note = "Cursos activos",
-                accent = P3Colors.Cyan,
-                modifier = Modifier.weight(1f),
-            )
-            val upcomingCount = milestones.count { it.third >= 0 }
-            KpiCard(
-                label = "HITOS",
-                value = "%02d".format(upcomingCount),
-                suffix = "CLAVE",
-                note = milestones.firstOrNull { it.third >= 0 }?.second?.chip ?: "Sin próximos",
-                accent = P3Colors.Gold,
-                modifier = Modifier.weight(1f),
-            )
+        // Rule #5: Single clean progress strip replacing the 3 decorative KPI cards
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(ChamferShape(10.dp))
+                .background(P3Colors.GlassRow, ChamferShape(10.dp))
+                .border(1.dp, Color(0x22FFFFFF), ChamferShape(10.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Text(
+                    text = "Semana $currentWk de $totalWeeks · ${DateUtils.formatShortDate(semStart)} – ${DateUtils.formatShortDate(semEnd)}",
+                    color = P3Colors.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "$pct%",
+                    color = P3Colors.Cyan,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Black,
+                    fontStyle = FontStyle.Italic,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .background(Color(0x28FFFFFF), SlantShape(3.dp)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(pct / 100f)
+                        .height(6.dp)
+                        .background(P3Colors.Cyan, SlantShape(3.dp)),
+                )
+            }
         }
 
+        // Rule #2: Plain heading without parenthetical instruction
         Text(
-            "MAPA DE SEMANAS (TOCA PARA IR)",
-            color = P3Colors.Cyan,
-            fontSize = 12.5.sp,
+            text = "SEMANAS",
+            color = P3Colors.White,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Black,
             fontStyle = FontStyle.Italic,
-            letterSpacing = 0.8.sp,
+            letterSpacing = 1.sp,
         )
 
-        // 6-column tile grid
         val rows = (1..totalWeeks).chunked(6)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             rows.forEach { wkRow ->
@@ -141,7 +163,7 @@ fun SemesterScreen(
                         val isDone = wk < rawWk
                         val isCurr = wk == rawWk
                         val hasHito = wk in hitoWeeks
-                        Column(
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .background(
@@ -155,27 +177,41 @@ fun SemesterScreen(
                                     1.dp,
                                     when {
                                         isCurr -> P3Colors.White
-                                        hasHito -> P3Colors.Gold
                                         isDone -> P3Colors.Cyan.copy(alpha = 0.36f)
-                                        else -> Color(0x28FFFFFF)
+                                        else -> Color(0x22FFFFFF)
                                     },
                                 )
                                 .clickable { repo.jumpToDate(mon) }
                                 .padding(vertical = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Text(
-                                "S$wk${if (hasHito) "★" else ""}",
-                                color = P3Colors.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Black,
-                                fontStyle = FontStyle.Italic,
-                            )
-                            Text(
-                                Defaults.MONTH_SHORT[mon.monthValue - 1].replaceFirstChar { it.uppercase() },
-                                color = P3Colors.TextMuted.copy(alpha = 0.82f),
-                                fontSize = 8.5.sp,
-                            )
+                            if (hasHito) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(4.dp)
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(P3Colors.Gold)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text(
+                                    text = "S$wk",
+                                    color = P3Colors.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Black,
+                                    fontStyle = FontStyle.Italic,
+                                )
+                                Text(
+                                    text = "${mon.dayOfMonth} ${Defaults.MONTH_SHORT[mon.monthValue - 1]}",
+                                    color = P3Colors.TextMuted.copy(alpha = 0.82f),
+                                    fontSize = 8.5.sp,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                     repeat(6 - wkRow.size) { Spacer(Modifier.weight(1f)) }
@@ -184,75 +220,101 @@ fun SemesterScreen(
         }
 
         Text(
-            "HITOS Y EVALUACIONES CLAVE",
-            color = P3Colors.Cyan,
-            fontSize = 12.5.sp,
+            text = "EVALUACIONES Y HITOS",
+            color = P3Colors.White,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Black,
             fontStyle = FontStyle.Italic,
-            letterSpacing = 0.8.sp,
+            letterSpacing = 1.sp,
         )
 
-        if (milestones.isEmpty()) {
-            Text("Aún no hay hitos registrados.", color = P3Colors.TextMuted, fontStyle = FontStyle.Italic)
-        } else {
-            milestones.forEach { (d, ev, diff) ->
-                val past = diff < 0
-                val badge = when {
-                    past -> "COMPLETADO"
-                    diff == 0L -> "HOY"
-                    else -> "EN ${"%02d".format(diff)} D"
+        // Tight-height unified glass list (Rules #1, #6, #8)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(ChamferShape(10.dp))
+                .background(P3Colors.GlassRow, ChamferShape(10.dp))
+                .border(1.dp, Color(0x22FFFFFF), ChamferShape(10.dp)),
+        ) {
+            if (milestones.isEmpty()) {
+                Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp)) {
+                    Text("Sin hitos registrados.", color = P3Colors.TextMuted, fontSize = 13.sp)
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Min)
-                        .alpha(if (past) 0.56f else 1f)
-                        .background(P3Colors.GlassRow)
-                        .clickable { repo.jumpToDate(d) }
-                        .padding(end = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(modifier = Modifier.width(3.5.dp).fillMaxHeight().background(if (past) Color(0x55FFFFFF) else P3Colors.Gold))
-                    Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                        Text(ev.chip, color = P3Colors.White, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-                        Text(ev.meta.ifBlank { DateUtils.formatShortDate(d) }, color = P3Colors.TextMuted, fontSize = 11.sp)
+            } else {
+                milestones.forEachIndexed { idx, (d, ev, diff) ->
+                    val past = diff < 0
+                    val isNextException = !past && d == nextUpcomingDate
+                    val badgeLabel = when {
+                        diff == 0L -> "HOY"
+                        diff == 1L -> "EN 1 DÍA"
+                        else -> "EN $diff DÍAS"
                     }
-                    Box(
-                        modifier = Modifier
-                            .background(if (past) Color(0x28FFFFFF) else P3Colors.Gold.copy(alpha = 0.22f))
-                            .padding(horizontal = 7.dp, vertical = 3.dp)
-                    ) {
-                        Text(badge, color = if (past) P3Colors.TextMuted else P3Colors.Gold, fontSize = 10.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic)
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-    }
-}
 
-@Composable
-private fun KpiCard(
-    label: String,
-    value: String,
-    suffix: String,
-    note: String,
-    accent: Color,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .background(P3Colors.GlassRow)
-            .padding(top = 0.dp),
-    ) {
-        Box(modifier = Modifier.fillMaxWidth().height(3.dp).background(accent))
-        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(label, color = P3Colors.TextMuted.copy(alpha = 0.78f), fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp)
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(value, color = P3Colors.White, fontSize = 21.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic)
-                Text(suffix, color = accent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(bottom = 2.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .alpha(if (past) 0.56f else 1f)
+                            .clickable { repo.jumpToDate(d) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = ev.chip,
+                                color = P3Colors.White,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = ev.meta.ifBlank { DateUtils.formatShortDate(d) },
+                                color = P3Colors.TextMuted.copy(alpha = 0.82f),
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        if (isNextException) {
+                            Box(
+                                modifier = Modifier
+                                    .background(P3Colors.Gold.copy(alpha = 0.22f), SlantShape(4.dp))
+                                    .border(1.dp, P3Colors.Gold.copy(alpha = 0.48f), SlantShape(4.dp))
+                                    .padding(horizontal = 7.dp, vertical = 2.5.dp),
+                            ) {
+                                Text(
+                                    text = badgeLabel,
+                                    color = P3Colors.Gold,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = if (past) "Completado" else DateUtils.formatShortDate(d),
+                                color = P3Colors.TextMuted.copy(alpha = 0.84f),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = P3Colors.TextMuted.copy(alpha = 0.65f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+
+                    if (idx < milestones.lastIndex) {
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x1EFFFFFF)))
+                    }
+                }
             }
-            Text(note, color = P3Colors.TextMuted.copy(alpha = 0.8f), fontSize = 9.5.sp, maxLines = 1)
         }
+
+        Spacer(Modifier.height(14.dp))
     }
 }

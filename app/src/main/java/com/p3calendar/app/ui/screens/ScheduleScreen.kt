@@ -4,7 +4,6 @@ package com.p3calendar.app.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,9 +32,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -54,7 +54,6 @@ import com.p3calendar.app.ui.theme.P3Colors
 import com.p3calendar.app.ui.theme.SlantShape
 import com.p3calendar.app.util.DateUtils
 import kotlinx.coroutines.delay
-import java.time.LocalDate
 import java.time.LocalTime
 import kotlin.math.max
 import kotlin.math.min
@@ -79,37 +78,10 @@ fun ScheduleScreen(
     val weekDates = remember(ui.selectedDate) { DateUtils.weekDatesFromAnchor(ui.selectedDate) }
     val hours = remember { (START_HOUR..END_HOUR).toList() }
 
-    // Selección en 2 toques dentro del modo edición: 1er toque fija inicio, 2do toque confirma y abre modal
-    var anchorDayIdx by remember { mutableStateOf<Int?>(null) }
-    var anchorHour by remember { mutableStateOf<Int?>(null) }
-
-    val halfHoursInUse = remember(weekDates, ui.state) {
-        val set = mutableSetOf<Int>()
-        weekDates.forEach { d ->
-            repo.resolveEntriesForDate(d, CalendarLayer.ALL).forEach { e ->
-                listOfNotNull(e.time, e.endTime).forEach { t ->
-                    val parts = t.split(":")
-                    val h = parts.getOrNull(0)?.toIntOrNull()
-                    val m = parts.getOrNull(1)?.toIntOrNull() ?: 0
-                    if (h != null && m > 0) set.add(h)
-                }
-            }
-        }
-        set
-    }
-
     val firstDay = weekDates.first()
     val lastDay = weekDates.last()
-    val weekMonthLabel = when {
-        firstDay.monthValue == lastDay.monthValue ->
-            "${Defaults.MONTH_NAMES[firstDay.monthValue - 1]} · ${firstDay.year}"
-        firstDay.year == lastDay.year ->
-            "${Defaults.MONTH_SHORT[firstDay.monthValue - 1].uppercase()} – ${Defaults.MONTH_SHORT[lastDay.monthValue - 1].uppercase()} · ${firstDay.year}"
-        else ->
-            "${Defaults.MONTH_SHORT[firstDay.monthValue - 1].uppercase()} ${firstDay.year} – ${Defaults.MONTH_SHORT[lastDay.monthValue - 1].uppercase()} ${lastDay.year}"
-    }
     val weekRangeLabel = if (firstDay.monthValue == lastDay.monthValue) {
-        "${firstDay.dayOfMonth} – ${lastDay.dayOfMonth}"
+        "${Defaults.MONTH_NAMES[firstDay.monthValue - 1]} · ${firstDay.dayOfMonth}–${lastDay.dayOfMonth}"
     } else {
         "${DateUtils.formatShortDate(firstDay)} – ${DateUtils.formatShortDate(lastDay)}"
     }
@@ -120,34 +92,7 @@ fun ScheduleScreen(
             .padding(horizontal = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // Active week month + date range
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 2.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = weekMonthLabel,
-                color = P3Colors.Cyan,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.ExtraBold,
-                fontStyle = FontStyle.Italic,
-                letterSpacing = 0.8.sp,
-                maxLines = 1,
-            )
-            Text(
-                text = weekRangeLabel,
-                color = P3Colors.TextMuted,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                fontStyle = FontStyle.Italic,
-                maxLines = 1,
-            )
-        }
-
-        // Toolbar: ‹ Hoy › | 3D/7D | ✎ Editar | +
+        // Single clean toolbar (Rules #2, #5): ‹ Hoy › | 3D 7D | + Nueva
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -156,18 +101,21 @@ fun ScheduleScreen(
             Row(
                 modifier = Modifier
                     .background(P3Colors.GlassDark)
-                    .border(1.dp, Color(0x33FFFFFF))
+                    .border(1.dp, Color(0x33FFFFFF)),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("‹", color = P3Colors.White, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { repo.shiftWeek(-1) }.padding(horizontal = 9.dp, vertical = 5.dp))
-                Text("Hoy", color = P3Colors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.clickable { repo.goToday() }.padding(horizontal = 7.dp, vertical = 6.dp))
-                Text("›", color = P3Colors.White, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { repo.shiftWeek(1) }.padding(horizontal = 9.dp, vertical = 5.dp))
+                Text("‹", color = P3Colors.White, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { repo.shiftWeek(-1) }.padding(horizontal = 10.dp, vertical = 6.dp))
+                Box(Modifier.width(1.dp).height(18.dp).background(Color(0x28FFFFFF)))
+                Text("Hoy", color = P3Colors.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { repo.goToday() }.padding(horizontal = 9.dp, vertical = 6.dp))
+                Box(Modifier.width(1.dp).height(18.dp).background(Color(0x28FFFFFF)))
+                Text("›", color = P3Colors.White, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { repo.shiftWeek(1) }.padding(horizontal = 10.dp, vertical = 6.dp))
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     modifier = Modifier
                         .background(P3Colors.GlassDark)
-                        .border(1.dp, Color(0x38FFFFFF))
+                        .border(1.dp, Color(0x33FFFFFF)),
                 ) {
                     listOf(false to "3D", true to "7D").forEach { (is7d, lbl) ->
                         val active = ui.sched7d == is7d
@@ -175,73 +123,43 @@ fun ScheduleScreen(
                             modifier = Modifier
                                 .background(if (active) P3Colors.Cyan else Color.Transparent)
                                 .clickable { repo.setSched7d(is7d) }
-                                .padding(horizontal = 9.dp, vertical = 6.dp)
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
                         ) {
-                            Text(lbl, color = if (active) P3Colors.Navy else P3Colors.TextMuted, fontSize = 10.5.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic)
+                            Text(
+                                lbl,
+                                color = if (active) P3Colors.Navy else P3Colors.White.copy(alpha = 0.9f),
+                                fontSize = 11.sp,
+                                fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                            )
                         }
                     }
                 }
 
                 Box(
                     modifier = Modifier
-                        .background(if (ui.schedEditMode) P3Colors.Magenta else P3Colors.Yellow, SlantShape(5.dp))
-                        .clickable {
-                            anchorDayIdx = null
-                            anchorHour = null
-                            repo.toggleSchedEditMode()
-                        }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .background(P3Colors.Cyan, ChamferShape(6.dp))
+                        .clickable { repo.openSheet(ActiveSheet.EventForm(initialRecurring = true, prefillDate = ui.selectedDate)) }
+                        .padding(horizontal = 11.dp, vertical = 6.dp),
                 ) {
-                    Text(
-                        if (ui.schedEditMode) "✓ Listo" else "✎ Editar",
-                        color = if (ui.schedEditMode) P3Colors.White else P3Colors.Navy,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .background(P3Colors.Cyan, ChamferShape(5.dp))
-                        .clickable { repo.openSheet(ActiveSheet.EventForm(initialRecurring = true)) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Text("+", color = P3Colors.Navy, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                    Text("+ Actividad", color = P3Colors.Navy, fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold)
                 }
             }
         }
 
-        if (ui.schedEditMode) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(P3Colors.Magenta.copy(alpha = 0.2f))
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(modifier = Modifier.background(P3Colors.Magenta, SlantShape(3.dp)).padding(horizontal = 6.dp, vertical = 2.dp)) {
-                    Text("MODO EDICIÓN", color = P3Colors.White, fontSize = 9.5.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic)
-                }
-                Text(
-                    if (anchorDayIdx != null && anchorHour != null) "Toca la hora final en la misma columna" else "Toca hora inicio y luego hora fin",
-                    color = Color(0xFFFFF6A8),
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-        }
+        Text(
+            text = weekRangeLabel,
+            color = P3Colors.TextMuted,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 2.dp),
+        )
 
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .then(
-                    if (ui.schedEditMode) Modifier.border(1.5.dp, P3Colors.Magenta.copy(alpha = 0.72f))
-                    else Modifier
-                )
+                .fillMaxWidth(),
         ) {
-            val hourAxisWidth = if (ui.sched7d) 40.dp else 48.dp
+            val hourAxisWidth = if (ui.sched7d) 40.dp else 46.dp
             val colWidth = (if (ui.sched7d) (maxWidth - hourAxisWidth) / 7f else (maxWidth - hourAxisWidth) / 3f).coerceAtLeast(1.dp)
             val hScroll = rememberScrollState()
             val vScroll = rememberScrollState()
@@ -256,17 +174,16 @@ fun ScheduleScreen(
                 }
             }
             val currentHour = nowTime.hour
-            val nowMin = nowTime.hour * 60 + nowTime.minute
-            val nowLabel = "%02d:%02d".format(nowTime.hour, nowTime.minute)
+            val currentMinute = nowTime.minute
+            val nowMin = currentHour * 60 + currentMinute
+            val nowLabel = "%02d:%02d".format(currentHour, currentMinute)
             val nowYDp = ((nowMin - START_HOUR * 60) / 60f) * ROW_HEIGHT_DP.value
             val todayIdxInWeek = weekDates.indexOf(ui.today)
             val hasTodayInWeek = todayIdxInWeek >= 0
 
             LaunchedEffect(Unit) {
                 withFrameNanos { }
-                val viewportPx = with(density) { (maxHeight - 36.dp).toPx().coerceAtLeast(0f) }
-                val nowTopPx = with(density) { nowYDp.dp.toPx() }
-                val target = (nowTopPx - viewportPx * 0.35f).toInt().coerceAtLeast(0)
+                val target = with(density) { (ROW_HEIGHT_DP * 7).toPx().toInt() }
                 vScroll.scrollTo(target)
             }
 
@@ -280,18 +197,17 @@ fun ScheduleScreen(
             }
 
             Column(modifier = Modifier.fillMaxSize()) {
-                // Header row
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Color(0x66040E3A))
-                        .border(width = 1.dp, color = Color(0x38FFFFFF))
+                        .border(width = 1.dp, color = Color(0x33FFFFFF)),
                 ) {
                     Box(
                         modifier = Modifier.width(hourAxisWidth).padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("HORA", color = P3Colors.TextMuted.copy(alpha = 0.72f), fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("HORA", color = P3Colors.Cyan, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, fontStyle = FontStyle.Italic)
                     }
                     Row(modifier = Modifier.then(if (ui.sched7d) Modifier else Modifier.horizontalScroll(hScroll))) {
                         weekDates.forEachIndexed { idx, d ->
@@ -302,7 +218,7 @@ fun ScheduleScreen(
                                     .then(
                                         if (isToday) {
                                             Modifier.background(
-                                                Brush.verticalGradient(listOf(P3Colors.Cyan.copy(alpha = 0.3f), P3Colors.Cyan.copy(alpha = 0.12f)))
+                                                Brush.verticalGradient(listOf(P3Colors.Cyan.copy(alpha = 0.24f), P3Colors.Cyan.copy(alpha = 0.08f)))
                                             )
                                         } else Modifier
                                     )
@@ -326,53 +242,49 @@ fun ScheduleScreen(
                     }
                 }
 
-                // Body
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .verticalScroll(vScroll)
+                        .verticalScroll(vScroll),
                 ) {
-                    // Hours column (dynamic HH:30 only where used + live current-hour pill)
+                    // Hours axis with automatic occlusion so live yellow pill never collides with HH:00
                     Box(modifier = Modifier.width(hourAxisWidth).height(totalHeight)) {
                         Column(modifier = Modifier.fillMaxSize()) {
                             hours.forEach { hr ->
-                                val isCurHour = hr == currentHour
+                                val isCurHour = hasTodayInWeek && hr == currentHour
+                                val isOccluded = hasTodayInWeek && (
+                                    (hr == currentHour && currentMinute < 26) ||
+                                    (hr == currentHour + 1 && currentMinute > 42)
+                                )
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(ROW_HEIGHT_DP)
-                                        .border(0.5.dp, Color(0x1CFFFFFF)),
+                                        .border(0.5.dp, Color(0x18FFFFFF)),
                                 ) {
                                     Text(
                                         text = "%02d:00".format(hr),
-                                        color = if (isCurHour) P3Colors.Yellow else P3Colors.TextMuted.copy(alpha = 0.85f),
-                                        fontSize = if (ui.sched7d) 9.sp else 10.5.sp,
+                                        color = if (isCurHour) P3Colors.Yellow else P3Colors.TextMuted.copy(alpha = 0.8f),
+                                        fontSize = if (ui.sched7d) 9.sp else 10.sp,
                                         fontWeight = if (isCurHour) FontWeight.Black else FontWeight.Bold,
                                         fontStyle = FontStyle.Italic,
-                                        modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 4.dp),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 2.dp, end = 4.dp)
+                                            .alpha(if (isOccluded) 0f else 1f),
                                     )
-                                    if (hr in halfHoursInUse) {
-                                        Text(
-                                            text = "%02d:30".format(hr),
-                                            color = P3Colors.Cyan.copy(alpha = 0.85f),
-                                            fontSize = 8.5.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontStyle = FontStyle.Italic,
-                                            modifier = Modifier.align(Alignment.CenterEnd).offset(y = 0.dp).padding(end = 4.dp),
-                                        )
-                                    }
                                 }
                             }
                         }
 
                         if (hasTodayInWeek) {
-                            val pillY = (nowYDp - 9f).coerceIn(0f, totalHeight.value - 18f)
+                            val pillY = (nowYDp - 8f).coerceIn(0f, totalHeight.value - 16f)
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .offset(x = (-2).dp, y = pillY.dp)
                                     .background(P3Colors.Yellow, SlantShape(4.dp))
-                                    .padding(horizontal = if (ui.sched7d) 3.dp else 5.dp, vertical = 2.dp)
+                                    .padding(horizontal = if (ui.sched7d) 3.dp else 5.dp, vertical = 1.5.dp),
                             ) {
                                 Text(
                                     text = nowLabel,
@@ -387,208 +299,135 @@ fun ScheduleScreen(
                         }
                     }
 
-                    // Day lanes
+                    // Day lanes: slots -> yellow now line (BEHIND blocks!) -> activity blocks
                     Box(
                         modifier = Modifier
+                            .weight(1f)
                             .height(totalHeight)
-                            .then(if (ui.sched7d) Modifier else Modifier.horizontalScroll(hScroll))
+                            .then(if (ui.sched7d) Modifier else Modifier.horizontalScroll(hScroll)),
                     ) {
-                    Row(modifier = Modifier.fillMaxHeight()) {
-                        weekDates.forEachIndexed { dayIdx, d ->
-                            val isToday = d == ui.today
-                            val entries = repo.resolveEntriesForDate(d, CalendarLayer.ALL)
-                            val positioned = packOverlaps(entries)
-
-                            Box(
-                                modifier = Modifier
-                                    .width(colWidth)
-                                    .fillMaxHeight()
-                                    .then(
-                                        if (isToday) {
-                                            Modifier
-                                                .background(
-                                                    Brush.verticalGradient(
-                                                        listOf(P3Colors.Cyan.copy(alpha = 0.16f), P3Colors.Cyan.copy(alpha = 0.08f))
-                                                    )
-                                                )
-                                                .border(1.5.dp, P3Colors.Cyan.copy(alpha = 0.56f))
-                                        } else {
-                                            Modifier.border(0.5.dp, Color(0x1CFFFFFF))
-                                        }
-                                    )
-                            ) {
-                                // Hour slots
-                                Column(modifier = Modifier.fillMaxSize()) {
+                        // Layer 1: Background hour slots (1-tap creates activity at that weekday & hour)
+                        Row(modifier = Modifier.fillMaxHeight()) {
+                            weekDates.forEachIndexed { dayIdx, d ->
+                                val isToday = d == ui.today
+                                Column(
+                                    modifier = Modifier
+                                        .width(colWidth)
+                                        .fillMaxHeight()
+                                        .then(
+                                            if (isToday) Modifier.background(P3Colors.Cyan.copy(alpha = 0.08f))
+                                            else Modifier
+                                        )
+                                        .border(0.5.dp, Color(0x18FFFFFF)),
+                                ) {
                                     hours.forEach { hr ->
-                                        val isAnchored = ui.schedEditMode && anchorDayIdx == dayIdx && anchorHour == hr
-                                        val isCurrentHourSlot = isToday && hr == currentHour
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .height(ROW_HEIGHT_DP)
+                                                .border(0.5.dp, Color(0x14FFFFFF))
+                                                .clickable {
+                                                    val startStr = "%02d:00".format(hr)
+                                                    val endStr = if (hr >= 23) "23:59" else "%02d:00".format(hr + 1)
+                                                    repo.openSheet(
+                                                        ActiveSheet.EventForm(
+                                                            initialRecurring = true,
+                                                            prefillDate = d,
+                                                            prefillTime = startStr,
+                                                            prefillSlots = listOf(RecurringTimeSlot(dayIdx, startStr, endStr)),
+                                                        )
+                                                    )
+                                                },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Layer 2: Continuous yellow now line (drawn BEHIND activity cards so it never strikes through titles)
+                        if (hasTodayInWeek) {
+                            Box(
+                                modifier = Modifier
+                                    .offset(y = nowYDp.dp)
+                                    .width(colWidth * 7)
+                                    .height(2.dp)
+                                    .background(P3Colors.Yellow)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .offset(
+                                        x = (colWidth * todayIdxInWeek - 3.dp).coerceAtLeast(0.dp),
+                                        y = (nowYDp - 3f).coerceAtLeast(0f).dp,
+                                    )
+                                    .size(8.dp)
+                                    .background(P3Colors.Yellow, CircleShape)
+                            )
+                        }
+
+                        // Layer 3: Uniform clean activity blocks (ZERO colored left bars, 1-tap opens editor directly)
+                        Row(modifier = Modifier.fillMaxHeight()) {
+                            weekDates.forEach { d ->
+                                val isToday = d == ui.today
+                                val entries = repo.resolveEntriesForDate(d, CalendarLayer.ALL)
+                                val positioned = packOverlaps(entries)
+
+                                Box(
+                                    modifier = Modifier
+                                        .width(colWidth)
+                                        .fillMaxHeight(),
+                                ) {
+                                    positioned.forEach { blk ->
+                                        val topDp = ((blk.startMin - START_HOUR * 60) / 60f) * ROW_HEIGHT_DP.value
+                                        val minHeight = if (!blk.entry.isRecurring) ROW_HEIGHT_DP.value - 2f else 26f
+                                        val hDp = max(minHeight, ((blk.endMin - blk.startMin) / 60f) * ROW_HEIGHT_DP.value - 2f)
+                                        val isMicro = !ui.sched7d && hDp < 34f
+                                        val isCurrentBlock = isToday && nowMin in blk.startMin until blk.endMin
+                                        val bw = colWidth / blk.totalCols.toFloat()
+                                        val xDp = bw * blk.colIdx
+                                        val blockShape = ChamferShape(6.dp)
+
+                                        Box(
+                                            modifier = Modifier
+                                                .offset(x = xDp + 2.dp, y = topDp.dp + 1.dp)
+                                                .width((bw - 4.dp).coerceAtLeast(1.dp))
+                                                .height(hDp.dp)
+                                                .clip(blockShape)
                                                 .background(
-                                                    when {
-                                                        isAnchored -> P3Colors.Cyan.copy(alpha = 0.28f)
-                                                        isCurrentHourSlot -> P3Colors.Yellow.copy(alpha = 0.16f)
-                                                        else -> Color.Transparent
-                                                    }
+                                                    if (isCurrentBlock) Color(0xF2121C4C) else Color(0xEB040E3A),
+                                                    blockShape,
                                                 )
                                                 .border(
-                                                    width = if (isCurrentHourSlot) 1.dp else 0.5.dp,
-                                                    color = when {
-                                                        isCurrentHourSlot -> P3Colors.Yellow.copy(alpha = 0.52f)
-                                                        ui.schedEditMode -> P3Colors.Cyan.copy(alpha = 0.22f)
-                                                        else -> Color(0x18FFFFFF)
-                                                    },
+                                                    width = 1.dp,
+                                                    color = if (isCurrentBlock) P3Colors.Yellow else Color(0x2AFFFFFF),
+                                                    shape = blockShape,
                                                 )
                                                 .clickable {
-                                                    if (!ui.schedEditMode) return@clickable
-                                                    val curDay = anchorDayIdx
-                                                    val curHr = anchorHour
-                                                    if (curDay == null || curDay != dayIdx || curHr == null) {
-                                                        anchorDayIdx = dayIdx
-                                                        anchorHour = hr
-                                                    } else {
-                                                        val startH = min(curHr, hr)
-                                                        val endH = min(END_HOUR + 1, max(curHr, hr) + 1)
-                                                        val startStr = "%02d:00".format(startH)
-                                                        val endStr = if (endH >= 24) "23:59" else "%02d:00".format(endH)
-                                                        anchorDayIdx = null
-                                                        anchorHour = null
+                                                    if (blk.entry.isRecurring && blk.entry.recurringId != null) {
                                                         repo.openSheet(
                                                             ActiveSheet.EventForm(
+                                                                editingRecurringId = blk.entry.recurringId,
                                                                 initialRecurring = true,
-                                                                prefillDate = d,
-                                                                prefillSlots = listOf(RecurringTimeSlot(dayIdx, startStr, endStr)),
+                                                            )
+                                                        )
+                                                    } else if (blk.entry.eventIso != null && blk.entry.eventIdx != null) {
+                                                        repo.openSheet(
+                                                            ActiveSheet.EventForm(
+                                                                editingEventIso = blk.entry.eventIso,
+                                                                editingEventIdx = blk.entry.eventIdx,
                                                             )
                                                         )
                                                     }
-                                                },
-                                            contentAlignment = Alignment.Center,
+                                                }
+                                                .padding(horizontal = if (blk.totalCols > 1) 4.dp else 6.dp, vertical = 3.dp),
                                         ) {
-                                            if (hr in halfHoursInUse) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(1.dp)
-                                                        .background(P3Colors.Cyan.copy(alpha = 0.28f))
-                                                )
-                                            }
-                                            if (ui.schedEditMode && !isAnchored) {
-                                                Text(
-                                                    "+%02d".format(hr),
-                                                    color = P3Colors.Cyan.copy(alpha = 0.3f),
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    fontStyle = FontStyle.Italic,
-                                                )
-                                            }
-                                            if (isAnchored) {
-                                                Text(
-                                                    "Inicio %02d:00".format(hr),
-                                                    color = P3Colors.White,
-                                                    fontSize = 8.5.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Activity blocks
-                                positioned.forEach { blk ->
-                                    val topDp = ((blk.startMin - START_HOUR * 60) / 60f) * ROW_HEIGHT_DP.value
-                                    val minHeight = if (!blk.entry.isRecurring) ROW_HEIGHT_DP.value - 2f else 24f
-                                    val hDp = max(minHeight, ((blk.endMin - blk.startMin) / 60f) * ROW_HEIGHT_DP.value - 2f)
-                                    val isMicro = !ui.sched7d && hDp < 34f
-                                    val isCurrentBlock = isToday && nowMin in blk.startMin until blk.endMin
-                                    val bw = colWidth / blk.totalCols.toFloat()
-                                    val xDp = bw * blk.colIdx
-                                    val accent = P3Colors.accent(blk.entry.type)
-
-                                    fun openBlockEditor() {
-                                        if (blk.entry.isRecurring && blk.entry.recurringId != null) {
-                                            repo.openSheet(ActiveSheet.EventForm(editingRecurringId = blk.entry.recurringId, initialRecurring = true))
-                                        } else if (blk.entry.eventIso != null && blk.entry.eventIdx != null) {
-                                            repo.openSheet(ActiveSheet.EventForm(editingEventIso = blk.entry.eventIso, editingEventIdx = blk.entry.eventIdx))
-                                        }
-                                    }
-
-                                    Box(
-                                        modifier = Modifier
-                                            .offset(x = xDp + 1.dp, y = topDp.dp + 1.dp)
-                                            .width(bw - 2.dp)
-                                            .height(hDp.dp)
-                                            .background(Color(0xE8040E3A))
-                                            .then(
-                                                if (isCurrentBlock) Modifier.border(1.dp, P3Colors.Yellow.copy(alpha = 0.72f))
-                                                else Modifier
-                                            )
-                                            .pointerInput(blk, ui.schedEditMode, d) {
-                                                detectTapGestures(
-                                                    onTap = {
-                                                        if (ui.schedEditMode) openBlockEditor()
-                                                        else repo.openSheet(ActiveSheet.Detail(blk.entry, d))
-                                                    },
-                                                    onDoubleTap = { openBlockEditor() },
-                                                )
-                                            }
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxHeight()
-                                                .width(3.dp)
-                                                .background(if (isCurrentBlock) P3Colors.Yellow else accent)
-                                        )
-                                        if (isMicro) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .padding(start = 6.dp, end = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            ) {
-                                                Text(
-                                                    text = blk.entry.time,
-                                                    color = if (isCurrentBlock) P3Colors.Yellow else P3Colors.Cyan,
-                                                    fontSize = 8.5.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    maxLines = 1,
-                                                )
-                                                Text(
-                                                    text = blk.entry.title,
-                                                    color = P3Colors.White,
-                                                    fontSize = 9.5.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f),
-                                                )
-                                            }
-                                        } else {
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .padding(start = 5.dp, end = 3.dp, top = 2.dp, bottom = 2.dp),
-                                            ) {
-                                                if (ui.sched7d) {
+                                            if (isMicro) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                ) {
                                                     Text(
-                                                        text = blk.entry.time.take(2),
-                                                        color = if (isCurrentBlock) P3Colors.Yellow else P3Colors.Cyan,
-                                                        fontSize = 8.sp,
-                                                        fontWeight = FontWeight.ExtraBold,
-                                                        lineHeight = 9.sp,
-                                                    )
-                                                    Text(
-                                                        text = blk.entry.title.take(if (blk.totalCols > 1) 2 else 4).uppercase(),
-                                                        color = P3Colors.White,
-                                                        fontSize = 9.sp,
-                                                        fontWeight = FontWeight.Black,
-                                                        maxLines = 1,
-                                                    )
-                                                } else {
-                                                    Text(
-                                                        text = if (!blk.entry.endTime.isNullOrBlank() && blk.totalCols == 1) "${blk.entry.time}–${blk.entry.endTime}" else blk.entry.time,
+                                                        text = blk.entry.time,
                                                         color = if (isCurrentBlock) P3Colors.Yellow else P3Colors.Cyan,
                                                         fontSize = 8.5.sp,
                                                         fontWeight = FontWeight.ExtraBold,
@@ -596,67 +435,68 @@ fun ScheduleScreen(
                                                     )
                                                     Text(
                                                         text = blk.entry.title,
-                                                        color = P3Colors.White,
-                                                        fontSize = 10.sp,
-                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = if (isCurrentBlock) P3Colors.Yellow else P3Colors.White,
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = FontWeight.Bold,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f),
                                                     )
-                                                    if (hDp >= 48f && blk.totalCols == 1 && blk.entry.sub.isNotBlank()) {
+                                                }
+                                            } else {
+                                                Column(modifier = Modifier.fillMaxSize()) {
+                                                    if (ui.sched7d) {
                                                         Text(
-                                                            text = blk.entry.sub,
-                                                            color = P3Colors.TextMuted.copy(alpha = 0.8f),
+                                                            text = blk.entry.time.take(2),
+                                                            color = if (isCurrentBlock) P3Colors.Yellow else P3Colors.Cyan,
+                                                            fontSize = 8.sp,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            lineHeight = 9.sp,
+                                                            maxLines = 1,
+                                                        )
+                                                        Text(
+                                                            text = blk.entry.title.take(if (blk.totalCols > 1) 2 else 4).uppercase(),
+                                                            color = if (isCurrentBlock) P3Colors.Yellow else P3Colors.White,
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.Black,
+                                                            maxLines = 1,
+                                                        )
+                                                    } else {
+                                                        Text(
+                                                            text = if (!blk.entry.endTime.isNullOrBlank() && blk.totalCols == 1) {
+                                                                "${blk.entry.time}–${blk.entry.endTime}"
+                                                            } else blk.entry.time,
+                                                            color = if (isCurrentBlock) P3Colors.Yellow else P3Colors.Cyan,
                                                             fontSize = 8.5.sp,
+                                                            fontWeight = FontWeight.ExtraBold,
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis,
                                                         )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if (ui.schedEditMode && !ui.sched7d) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.BottomEnd)
-                                                    .padding(2.dp)
-                                                    .background(P3Colors.Crimson)
-                                                    .clickable {
-                                                        if (blk.entry.isRecurring && blk.entry.recurringId != null) {
-                                                            repo.deleteRecurring(blk.entry.recurringId)
-                                                        } else if (blk.entry.eventIso != null && blk.entry.eventIdx != null) {
-                                                            repo.requestDeleteEvent(blk.entry.eventIso, blk.entry.eventIdx)
+                                                        Text(
+                                                            text = blk.entry.title,
+                                                            color = if (isCurrentBlock) P3Colors.Yellow else P3Colors.White,
+                                                            fontSize = 10.5.sp,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        if (hDp >= 52f && blk.totalCols == 1 && blk.entry.sub.isNotBlank()) {
+                                                            Text(
+                                                                text = blk.entry.sub,
+                                                                color = P3Colors.TextMuted.copy(alpha = 0.82f),
+                                                                fontSize = 9.sp,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
                                                         }
                                                     }
-                                                    .padding(horizontal = 4.dp, vertical = 1.dp)
-                                            ) {
-                                                Text("✕", color = P3Colors.White, fontSize = 8.sp, fontWeight = FontWeight.Black)
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-
-                    // Continuous now line across all visible days
-                    if (hasTodayInWeek) {
-                        Box(
-                            modifier = Modifier
-                                .offset(y = nowYDp.dp)
-                                .width(colWidth * 7)
-                                .height(2.dp)
-                                .background(P3Colors.Yellow)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .offset(
-                                    x = (colWidth * todayIdxInWeek - 3.dp).coerceAtLeast(0.dp),
-                                    y = (nowYDp - 3f).coerceAtLeast(0f).dp,
-                                )
-                                .size(8.dp)
-                                .background(P3Colors.Yellow, CircleShape)
-                        )
-                    }
                     }
                 }
             }
